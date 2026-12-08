@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import { formatDisplayDate } from './date';
 
 export interface LedgerPdfRow {
@@ -35,7 +34,8 @@ export interface PaymentReceiptPdfDetails {
   remainingCredit?: number;
 }
 
-export function downloadPaymentReceiptPdf(details: PaymentReceiptPdfDetails): void {
+export async function downloadPaymentReceiptPdf(details: PaymentReceiptPdfDetails): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const centerX = pageWidth / 2;
@@ -137,14 +137,15 @@ export function downloadPaymentReceiptPdf(details: PaymentReceiptPdfDetails): vo
   pdf.save(filename);
 }
 
-export function downloadLedgerPdf(
+export async function downloadLedgerPdf(
   businessName: string,
   title: string,
   selectedSubject: string,
   period: string,
   rows: LedgerPdfRow[],
   summary: LedgerPdfSummary
-): void {
+): Promise<void> {
+  const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const left = 12;
   const right = 285;

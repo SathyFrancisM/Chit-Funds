@@ -1,10 +1,4 @@
-import { Capacitor } from '@capacitor/core';
-import {
-  CapacitorSQLite,
-  SQLiteConnection,
-  SQLiteDBConnection,
-  capSQLiteSet,
-} from '@capacitor-community/sqlite';
+import type { SQLiteDBConnection, capSQLiteSet } from '@capacitor-community/sqlite';
 import { ChitScheme, FinancialTransaction } from '../types';
 import { generateInstallmentSchedule } from '../utils/financial';
 
@@ -169,10 +163,17 @@ function parseJsonRows<T>(values: unknown[] | undefined): T[] {
 
 class LocalDatabase {
   private connection: SQLiteDBConnection | null = null;
-  private sqlite: SQLiteConnection | null = null;
+  private sqlite: InstanceType<typeof import('@capacitor-community/sqlite').SQLiteConnection> | null = null;
+  private capacitorSqlite: typeof import('@capacitor-community/sqlite').CapacitorSQLite | null = null;
   private native = false;
 
   public async initialize(): Promise<LocalSnapshot> {
+    const [{ Capacitor }, sqliteModule] = await Promise.all([
+      import('@capacitor/core'),
+      import('@capacitor-community/sqlite'),
+    ]);
+    const { CapacitorSQLite, SQLiteConnection } = sqliteModule;
+    this.capacitorSqlite = CapacitorSQLite;
     const platform = Capacitor.getPlatform();
     this.native = platform === 'android' || platform === 'ios';
     this.sqlite = new SQLiteConnection(CapacitorSQLite);
@@ -216,6 +217,11 @@ class LocalDatabase {
       }
     }
     return snapshot;
+  }
+
+  private requireCapacitorSQLite(): typeof import('@capacitor-community/sqlite').CapacitorSQLite {
+    if (!this.capacitorSqlite) throw new Error('The local SQLite plugin has not been initialized.');
+    return this.capacitorSqlite;
   }
 
   public async loadSnapshot(): Promise<LocalSnapshot> {
@@ -491,7 +497,7 @@ class LocalDatabase {
     if (sets.length === 0) return;
     await db.executeSet(sets, true);
     if (!this.native) {
-      await CapacitorSQLite.saveToStore({ database: DATABASE_NAME });
+      await this.requireCapacitorSQLite().saveToStore({ database: DATABASE_NAME });
     }
   }
 
@@ -501,7 +507,7 @@ class LocalDatabase {
       'INSERT INTO app_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
       ['legacy_local_storage_migrated', '1']
     );
-    if (!this.native) await CapacitorSQLite.saveToStore({ database: DATABASE_NAME });
+    if (!this.native) await this.requireCapacitorSQLite().saveToStore({ database: DATABASE_NAME });
   }
 
   public async wasMigrated(): Promise<boolean> {

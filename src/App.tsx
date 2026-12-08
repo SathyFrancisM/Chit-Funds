@@ -1,10 +1,7 @@
-import React, { useState, useMemo, useCallback, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useMemo, useCallback, useEffect } from 'react';
 import { Sidebar } from './components/common/Sidebar';
 import { Header } from './components/common/Header';
 import { LocalAuthScreen } from './components/common/LocalAuthScreen';
-import { DashboardView } from './components/dashboard/DashboardView';
-import { AllChitsView } from './components/chits/AllChitsView';
-import { ChitDetailWorkspace } from './components/chits/ChitDetailWorkspace';
 import { CreateChitWizardModal } from './components/chits/CreateChitWizardModal';
 import { AddMemberModal } from './components/members/AddMemberModal';
 import { CsvImportModal } from './components/members/CsvImportModal';
@@ -14,13 +11,8 @@ import { AssignMemberModal } from './components/chits/AssignMemberModal';
 import { RecordPaymentModal } from './components/payments/RecordPaymentModal';
 import { ReceiptModal } from './components/payments/ReceiptModal';
 import { ReversalModal } from './components/payments/ReversalModal';
-import { LedgerView } from './components/ledger/LedgerView';
-import { MasterLedgerView } from './components/ledger/MasterLedgerView';
-import { CashbookView } from './components/cashbook/CashbookView';
 import { AddCashbookEntryModal } from './components/cashbook/AddCashbookEntryModal';
-import { RemindersView } from './components/reminders/RemindersView';
 import { NotificationDrawer } from './components/reminders/NotificationDrawer';
-import { SettingsView } from './components/settings/SettingsView';
 import { storageService } from './services/storage';
 import { localAuthService } from './services/localAuth';
 import {
@@ -34,6 +26,31 @@ import {
   NotificationItem,
   PendingChitMember,
 } from './types';
+
+const DashboardView = lazy(() =>
+  import('./components/dashboard/DashboardView').then((module) => ({ default: module.DashboardView }))
+);
+const AllChitsView = lazy(() =>
+  import('./components/chits/AllChitsView').then((module) => ({ default: module.AllChitsView }))
+);
+const ChitDetailWorkspace = lazy(() =>
+  import('./components/chits/ChitDetailWorkspace').then((module) => ({ default: module.ChitDetailWorkspace }))
+);
+const LedgerView = lazy(() =>
+  import('./components/ledger/LedgerView').then((module) => ({ default: module.LedgerView }))
+);
+const MasterLedgerView = lazy(() =>
+  import('./components/ledger/MasterLedgerView').then((module) => ({ default: module.MasterLedgerView }))
+);
+const CashbookView = lazy(() =>
+  import('./components/cashbook/CashbookView').then((module) => ({ default: module.CashbookView }))
+);
+const RemindersView = lazy(() =>
+  import('./components/reminders/RemindersView').then((module) => ({ default: module.RemindersView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/settings/SettingsView').then((module) => ({ default: module.SettingsView }))
+);
 
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
@@ -282,6 +299,7 @@ export function App() {
 
         {/* Workspace Central View Area */}
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+          <Suspense fallback={<div className="rounded-xl border border-neutral-200 bg-white p-6 text-sm text-neutral-500">Loading workspace…</div>}>
           {/* If a Chit Workspace is currently active */}
           {activeChitInstance ? (
             <ChitDetailWorkspace
@@ -439,6 +457,7 @@ export function App() {
               }}
             />
           ) : null}
+          </Suspense>
         </main>
       </div>
 

@@ -1,4 +1,3 @@
-import * as XLSX from 'xlsx';
 import { normalizePhoneNumber } from './financial';
 
 export interface ParsedContactResult {
@@ -238,6 +237,7 @@ export async function parseExcelOrCsvFile(file: File): Promise<{
   validCount: number;
 }> {
   const data = await file.arrayBuffer();
+  const XLSX = await import('xlsx');
   const workbook = XLSX.read(data, { type: 'array' });
   const firstSheetName = workbook.SheetNames[0];
   const worksheet = workbook.Sheets[firstSheetName];
