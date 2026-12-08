@@ -1,0 +1,13 @@
+{
+  "config": {
+    "phoneNumberId": "",
+    "accessToken": "",
+    "businessAccountId": "",
+    "templateName": "",
+    "verifyToken": "chitflow_webhook_verify_token",
+    "isConfigured": false
+  },
+  "dispatches": {},
+  "activeDispatchId": null,
+  "dedupKeys": {}
+}

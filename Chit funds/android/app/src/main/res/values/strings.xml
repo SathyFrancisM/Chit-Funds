@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SRI KARPAGAM SMALL SAVINGS</string>
+    <string name="title_activity_main">SRI KARPAGAM SMALL SAVINGS</string>
+    <string name="package_name">com.chitflow.local</string>
+    <string name="custom_url_scheme">com.chitflow.local</string>
+</resources>
