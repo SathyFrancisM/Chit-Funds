@@ -15,6 +15,7 @@ import { AddCashbookEntryModal } from './components/cashbook/AddCashbookEntryMod
 import { NotificationDrawer } from './components/reminders/NotificationDrawer';
 import { storageService } from './services/storage';
 import { localAuthService } from './services/localAuth';
+import { supabase } from './lib/supabase';
 import {
   ChitScheme,
   CompanyMember,
@@ -26,6 +27,17 @@ import {
   NotificationItem,
   PendingChitMember,
 } from './types';
+
+async function testSupabase() {
+  const { data, error } = await supabase
+    .from('company_profiles')
+    .select('*')
+    .limit(1);
+
+  console.log('Supabase data:', data);
+  console.log('Supabase error:', error);
+}
+
 
 const DashboardView = lazy(() =>
   import('./components/dashboard/DashboardView').then((module) => ({ default: module.DashboardView }))
@@ -61,6 +73,10 @@ export function App() {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem('app-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    testSupabase();
+  }, []);
 
   // Navigation & View state
   const [currentTab, setCurrentTab] = useState<string>('dashboard');
@@ -124,7 +140,12 @@ export function App() {
     setIsAuthenticated(true);
   }, []);
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback(async () => {
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      console.error('Supabase sign-out failed:', error);
+    }
+
     setIsAuthenticated(false);
     setCurrentTab('dashboard');
     setSelectedChitId(null);

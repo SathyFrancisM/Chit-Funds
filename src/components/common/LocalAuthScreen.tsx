@@ -2,6 +2,9 @@ import React, { FormEvent, useEffect, useState } from 'react';
 import { AlertCircle, LockKeyhole, LogIn, UserRound } from 'lucide-react';
 import { CompanyProfile, UserProfile } from '../../types';
 import { localAuthService, LocalAccountInput } from '../../services/localAuth';
+import { supabase } from '../../lib/supabase';
+import { getSupabaseAuthContext } from '../../services/supabaseauth';
+import { syncCompanyFromSupabase } from '../../services/supabaseSync';
 
 interface LocalAuthScreenProps {
   company: CompanyProfile;
@@ -39,12 +42,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      try {
-        setMode(localAuthService.hasAccounts() ? 'login' : 'setup');
-      } catch (reason) {
-        setError(reason instanceof Error ? reason.message : 'Local sign-in data could not be read.');
-        setMode('login');
-      }
+      setMode('login');
     }, 3000);
 
     return () => window.clearTimeout(timer);
@@ -79,24 +77,58 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
   };
 
   const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setError('');
-    setIsSubmitting(true);
-    try {
-      const userId = await localAuthService.verify(username, password);
-      const user = users.find((candidate) => candidate.id === userId && candidate.is_active);
-      if (!userId || !user) {
-        setError('Username or password is incorrect, or the linked user profile is inactive.');
-        return;
-      }
-      onAuthenticated(user);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not verify local sign-in credentials.');
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+  event.preventDefault();
+  setError('');
+  setIsSubmitting(true);
 
+  try {
+    const loginEmail = username.trim();
+
+    const { data, error: authError } =
+      await supabase.auth.signInWithPassword({
+        email: loginEmail,
+        password,
+      });
+
+    if (authError) {
+      console.error('Supabase Auth Error:', authError);
+
+      setError(
+        `${authError.message} (${authError.status ?? 'unknown'})`
+      );
+      return;
+    }
+
+    if (!data.user) {
+      setError(
+        'Supabase login succeeded, but no user session was returned.'
+      );
+      return;
+    }
+
+    console.log('Supabase Auth user:', data.user);
+
+    // Load user + company from Supabase
+   const authContext = await getSupabaseAuthContext();
+
+console.log('Supabase user profile:', authContext.user);
+console.log('Supabase company:', authContext.company);
+
+await syncCompanyFromSupabase();
+
+onAuthenticated(authContext.user); 
+  } catch (reason) {
+    console.error('Login error:', reason);
+
+    setError(
+      reason instanceof Error
+        ? reason.message
+        : 'Could not sign in with Supabase.'
+    );
+  } finally {
+    setIsSubmitting(false);
+  }
+};
   if (mode === 'splash') {
     return (
       <main className="brand-splash brand-splash--intro relative min-h-screen flex flex-col items-center justify-center overflow-hidden px-6 text-center text-white">
@@ -239,12 +271,12 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
         ) : (
           <form onSubmit={handleLogin} className="space-y-4">
             <label className="block text-sm font-medium text-neutral-700">
-              Username
+              Email
               <span className="relative mt-1 block">
                 <UserRound className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
                 <input
                   required
-                  autoComplete="username"
+                  autoComplete="email"
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
                   className="w-full rounded-lg border border-neutral-300 py-2.5 pl-10 pr-3 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -275,7 +307,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
               {isSubmitting ? 'Signing in…' : 'Sign in'}
             </button>
             <p className="text-center text-xs leading-5 text-neutral-500">
-              Local accounts are saved in this browser. This is not a replacement for server-side authentication.
+              Sign in securely using your Chit-Funds account.
             </p>
           </form>
         )}
