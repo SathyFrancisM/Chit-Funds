@@ -19,6 +19,7 @@ import { supabase } from '../../lib/supabase';
 import {
   completeOwnerCompanySetup,
   resolveSupabaseAuthState,
+  SupabaseAuthContext,
 } from '../../services/supabaseauth';
 import { syncManager } from '../../services/syncManager';
 import { useLanguage } from '../../context/LanguageContext';
@@ -30,7 +31,7 @@ interface LocalAuthScreenProps {
   users?: UserProfile[];
   initialNotice?: InitialAuthScreenNotice;
   initialEmail?: string;
-  onAuthenticated: (user: UserProfile) => void;
+  onAuthenticated: (context: SupabaseAuthContext) => void;
 }
 
 type AuthMode = 'login' | 'signup' | 'forgot' | 'expired' | 'verify_pending' | 'setup_company';
@@ -112,8 +113,6 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [rememberSession, setRememberSession] = useState(true);
-
   // New Company Owner Setup fields (used only when an authenticated user has no profile yet)
   const [companyName, setCompanyName] = useState('');
   const [registrationNo, setRegistrationNo] = useState('');
@@ -193,7 +192,10 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       }
 
       await syncManager.sync();
-      onAuthenticated(resolution.user);
+      onAuthenticated({
+        user: resolution.user,
+        company: resolution.company,
+      });
     } catch (reason) {
       const raw = reason instanceof Error ? reason.message : '';
       setError(mapAuthErrorMessage(raw, t('Unable to sign in. Please try again.')));
@@ -258,7 +260,10 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
         const resolution = await resolveSupabaseAuthState();
         if (resolution.status === 'authenticated') {
           await syncManager.sync();
-          onAuthenticated(resolution.user);
+          onAuthenticated({
+            user: resolution.user,
+            company: resolution.company,
+          });
           return;
         }
         if (resolution.status === 'missing_profile') {
@@ -381,7 +386,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
         fullName,
       });
       await syncManager.sync();
-      onAuthenticated(context.user);
+      onAuthenticated(context);
     } catch (reason) {
       const raw = reason instanceof Error ? reason.message : '';
       setError(mapAuthErrorMessage(raw, t('Unable to complete company setup. Please try again.')));
@@ -494,16 +499,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
               </span>
             </label>
 
-            <div className="flex items-center justify-between text-xs">
-              <label className="flex items-center gap-2 text-neutral-600 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rememberSession}
-                  onChange={(event) => setRememberSession(event.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-neutral-300 accent-[#111111]"
-                />
-                <span>{t('Remember session')}</span>
-              </label>
+            <div className="flex justify-end text-xs">
               <button
                 type="button"
                 onClick={() => switchMode('forgot')}

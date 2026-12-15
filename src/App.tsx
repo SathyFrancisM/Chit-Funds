@@ -17,7 +17,7 @@ import { storageService } from './services/storage';
 import { localAuthService } from './services/localAuth';
 import { supabase } from './lib/supabase';
 import { syncManager } from './services/syncManager';
-import { resolveSupabaseAuthState } from './services/supabaseauth';
+import { resolveSupabaseAuthState, SupabaseAuthContext } from './services/supabaseauth';
 import {
   ChitScheme,
   CompanyMember,
@@ -77,8 +77,9 @@ export function App() {
   const [company, setCompany] = useState<CompanyProfile>(() => storageService.getCompanyProfile());
   const [currentUser, setCurrentUser] = useState<UserProfile>(() => storageService.getCurrentUser());
   const [allUsers, setAllUsers] = useState<UserProfile[]>(() => storageService.getAllUsers());
-  const [authStatus, setAuthStatus] = useState<'checking' | 'authenticated' | 'unauthenticated'>('checking');
+  const [authStatus, setAuthStatus] = useState<'checking' | 'authenticated' | 'unauthenticated' | 'error'>('checking');
   const [authNotice, setAuthNotice] = useState<InitialAuthScreenNotice>('none');
+  const [authError, setAuthError] = useState('');
   const [schemes, setSchemes] = useState<ChitScheme[]>(() => storageService.getSchemes());
   const [members, setMembers] = useState<CompanyMember[]>(() => storageService.getMembers());
   const [memberships, setMemberships] = useState<ChitMembership[]>(() => storageService.getMemberships());
@@ -158,7 +159,13 @@ export function App() {
 
         if (!active) return;
 
-        if (error || !session?.user) {
+        if (error) {
+          setAuthError('We could not restore your session. Please sign in again.');
+          setAuthStatus('error');
+          return;
+        }
+
+        if (!session?.user) {
           setAuthStatus('unauthenticated');
           return;
         }
@@ -179,15 +186,28 @@ export function App() {
             }
             if (resolution.status === 'inactive_profile' || resolution.status === 'missing_company') {
               await supabase.auth.signOut();
-              if (active) setAuthStatus('unauthenticated');
+              if (active) {
+                setAuthError(
+                  resolution.status === 'inactive_profile'
+                    ? 'Your account is currently inactive. Please contact your administrator.'
+                    : 'Your account is not linked to a company.'
+                );
+                setAuthStatus('error');
+              }
               return;
             }
 
             storageService.setCurrentUser(resolution.user);
+            storageService.syncCompanyProfileFromCloud(resolution.company);
             await syncManager.sync();
           } catch (err) {
             if (import.meta.env.DEV) {
               console.warn('Continuing with cached workspace data:', err);
+            }
+            if (active) {
+              setAuthError('We could not load your account setup. Please try again.');
+              setAuthStatus('error');
+              return;
             }
           }
         }
@@ -196,7 +216,10 @@ export function App() {
         reloadData();
         setAuthStatus('authenticated');
       } catch {
-        if (active) setAuthStatus('unauthenticated');
+        if (active) {
+          setAuthError('We could not restore your session. Please try again.');
+          setAuthStatus('error');
+        }
       }
     };
 
@@ -225,9 +248,11 @@ export function App() {
     return notifications.filter((n) => !n.is_read).length;
   }, [notifications]);
 
-  const handleAuthenticated = useCallback((user: UserProfile) => {
-    storageService.setCurrentUser(user);
+  const handleAuthenticated = useCallback((context: SupabaseAuthContext) => {
+    storageService.setCurrentUser(context.user);
+    storageService.syncCompanyProfileFromCloud(context.company);
     reloadData();
+    setAuthError('');
     setAuthStatus('authenticated');
   }, [reloadData]);
 
@@ -238,6 +263,7 @@ export function App() {
     }
 
     setAuthStatus('unauthenticated');
+    setAuthError('');
     setCurrentTab('dashboard');
     setSelectedChitId(null);
     setActiveReceiptTx(null);
@@ -395,6 +421,43 @@ export function App() {
         initialNotice={authNotice}
         onAuthenticated={handleAuthenticated}
       />
+    );
+  }
+
+  if (authStatus === 'error') {
+    return (
+      <main className="brand-splash min-h-screen flex items-center justify-center px-4 py-8">
+        <section className="w-full max-w-md rounded-2xl border border-white/40 bg-white/95 p-6 text-center shadow-2xl backdrop-blur sm:p-8">
+          <img
+            src="/sri-karpagam-logo.png"
+            alt="Chit-Funds"
+            className="mx-auto h-16 w-16 rounded-full object-contain"
+          />
+          <h1 className="mt-4 text-xl font-bold text-neutral-900">Unable to load your workspace</h1>
+          <p className="mt-2 text-sm leading-6 text-neutral-600">{authError}</p>
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="theme-button-primary flex-1 rounded-lg px-4 py-2.5 text-sm font-semibold"
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void supabase.auth.signOut().finally(() => {
+                  setAuthError('');
+                  setAuthStatus('unauthenticated');
+                });
+              }}
+              className="flex-1 rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50"
+            >
+              Back to login
+            </button>
+          </div>
+        </section>
+      </main>
     );
   }
 
