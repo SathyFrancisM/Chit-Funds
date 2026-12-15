@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useState, useMemo, useCallback, useEffect } from 'react';
 import { Sidebar } from './components/common/Sidebar';
 import { Header } from './components/common/Header';
-import { LocalAuthScreen } from './components/common/LocalAuthScreen';
+import { LocalAuthScreen, InitialAuthScreenNotice } from './components/common/LocalAuthScreen';
 import { CreateChitWizardModal } from './components/chits/CreateChitWizardModal';
 import { AddMemberModal } from './components/members/AddMemberModal';
 import { CsvImportModal } from './components/members/CsvImportModal';
@@ -17,7 +17,7 @@ import { storageService } from './services/storage';
 import { localAuthService } from './services/localAuth';
 import { supabase } from './lib/supabase';
 import { syncManager } from './services/syncManager';
-import { getSupabaseAuthContext } from './services/supabaseauth';
+import { resolveSupabaseAuthState } from './services/supabaseauth';
 import {
   ChitScheme,
   CompanyMember,
@@ -78,6 +78,7 @@ export function App() {
   const [currentUser, setCurrentUser] = useState<UserProfile>(() => storageService.getCurrentUser());
   const [allUsers, setAllUsers] = useState<UserProfile[]>(() => storageService.getAllUsers());
   const [authStatus, setAuthStatus] = useState<'checking' | 'authenticated' | 'unauthenticated'>('checking');
+  const [authNotice, setAuthNotice] = useState<InitialAuthScreenNotice>('none');
   const [schemes, setSchemes] = useState<ChitScheme[]>(() => storageService.getSchemes());
   const [members, setMembers] = useState<CompanyMember[]>(() => storageService.getMembers());
   const [memberships, setMemberships] = useState<ChitMembership[]>(() => storageService.getMemberships());
@@ -122,6 +123,32 @@ export function App() {
     let active = true;
     syncManager.initialize(reloadData);
 
+    const parseCallbackNotice = (): InitialAuthScreenNotice => {
+      if (typeof window === 'undefined') return 'none';
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const searchParams = new URLSearchParams(window.location.search);
+      const errorCode = hashParams.get('error_code') || searchParams.get('error_code');
+      const error = hashParams.get('error') || searchParams.get('error');
+
+      if (errorCode === 'otp_expired') {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        return 'expired_link';
+      }
+      if (error) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+        return 'auth_callback_error';
+      }
+      if (hashParams.has('access_token')) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      return 'none';
+    };
+
+    const callbackNotice = parseCallbackNotice();
+    if (callbackNotice !== 'none') {
+      setAuthNotice(callbackNotice);
+    }
+
     const restoreSession = async () => {
       try {
         const {
@@ -138,22 +165,27 @@ export function App() {
 
         if (navigator.onLine) {
           try {
-            const authContext = await getSupabaseAuthContext();
+            const resolution = await resolveSupabaseAuthState();
             if (!active) return;
-            storageService.setCurrentUser(authContext.user);
-            await syncManager.sync();
-          } catch (err) {
-            const msg = err instanceof Error ? err.message.toLowerCase() : '';
-            const isAuthInvalid =
-              msg.includes('authentication') ||
-              msg.includes('no authenticated') ||
-              msg.includes('does not have an active user profile') ||
-              msg.includes('not linked to a company');
-            if (isAuthInvalid) {
+
+            if (resolution.status === 'unauthenticated') {
+              setAuthStatus('unauthenticated');
+              return;
+            }
+            if (resolution.status === 'missing_profile') {
+              setAuthNotice('missing_profile');
+              setAuthStatus('unauthenticated');
+              return;
+            }
+            if (resolution.status === 'inactive_profile' || resolution.status === 'missing_company') {
               await supabase.auth.signOut();
               if (active) setAuthStatus('unauthenticated');
               return;
             }
+
+            storageService.setCurrentUser(resolution.user);
+            await syncManager.sync();
+          } catch (err) {
             if (import.meta.env.DEV) {
               console.warn('Continuing with cached workspace data:', err);
             }
@@ -336,15 +368,16 @@ export function App() {
   }, [activeLedgerTarget, schemes, members, memberships]);
 
   if (authStatus === 'checking') {
+    const loadingTitle = company.name && company.id !== 'cmp-001' ? company.name : 'Chit-Funds';
     return (
       <main className="brand-splash min-h-screen flex flex-col items-center justify-center px-6 text-center text-white">
         <img
           src="/sri-karpagam-logo.png"
-          alt={company.name || 'SRI KARPAGAM SMALL SAVINGS'}
+          alt={loadingTitle}
           className="h-20 w-20 rounded-full object-contain shadow-lg"
         />
         <h1 data-no-translate="true" className="company-name mt-5 text-xl sm:text-2xl font-bold tracking-wide">
-          {company.name || 'SRI KARPAGAM SMALL SAVINGS'}
+          {loadingTitle}
         </h1>
         <div className="mt-4 flex items-center gap-2.5 text-sm text-white/85">
           <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
@@ -359,6 +392,7 @@ export function App() {
       <LocalAuthScreen
         company={company}
         users={allUsers}
+        initialNotice={authNotice}
         onAuthenticated={handleAuthenticated}
       />
     );

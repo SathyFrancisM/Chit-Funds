@@ -1,37 +1,71 @@
 import React, { FormEvent, useState } from 'react';
 import {
   AlertCircle,
+  Building2,
   CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
   LockKeyhole,
   LogIn,
+  LogOut,
   Mail,
+  RefreshCw,
   UserPlus,
   UserRound,
 } from 'lucide-react';
 import { CompanyProfile, UserProfile } from '../../types';
 import { supabase } from '../../lib/supabase';
-import { getSupabaseAuthContext } from '../../services/supabaseauth';
+import {
+  completeOwnerCompanySetup,
+  resolveSupabaseAuthState,
+} from '../../services/supabaseauth';
 import { syncManager } from '../../services/syncManager';
 import { useLanguage } from '../../context/LanguageContext';
+
+export type InitialAuthScreenNotice = 'none' | 'expired_link' | 'auth_callback_error' | 'missing_profile';
 
 interface LocalAuthScreenProps {
   company: CompanyProfile;
   users?: UserProfile[];
+  initialNotice?: InitialAuthScreenNotice;
+  initialEmail?: string;
   onAuthenticated: (user: UserProfile) => void;
 }
 
-type AuthMode = 'login' | 'signup' | 'forgot';
+type AuthMode = 'login' | 'signup' | 'forgot' | 'expired' | 'verify_pending' | 'setup_company';
+
+const LAST_AUTH_EMAIL_KEY = 'chitflow_last_auth_email';
+
+function readStoredEmail(fallback?: string): string {
+  if (fallback) return fallback;
+  try {
+    return window.sessionStorage.getItem(LAST_AUTH_EMAIL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveStoredEmail(email: string): void {
+  try {
+    if (email) {
+      window.sessionStorage.setItem(LAST_AUTH_EMAIL_KEY, email);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function mapAuthErrorMessage(rawMessage: string, fallback: string): string {
   const msg = rawMessage.toLowerCase();
   if (msg.includes('invalid login credentials')) {
-    return 'Incorrect email or password. Please try again.';
+    return 'Email or password is incorrect.';
   }
   if (msg.includes('email not confirmed')) {
-    return 'Please verify your email address before signing in.';
+    return 'Please verify your email before signing in.';
+  }
+  if (msg.includes('otp_expired') || msg.includes('expired')) {
+    return 'Your verification link has expired. Request a new verification email.';
   }
   if (msg.includes('user already registered') || msg.includes('already exists')) {
     return 'An account with this email already exists. Please sign in instead.';
@@ -43,12 +77,17 @@ function mapAuthErrorMessage(rawMessage: string, fallback: string): string {
     return 'Please enter a valid email address.';
   }
   if (msg.includes('network') || msg.includes('fetch') || msg.includes('failed to fetch')) {
-    return 'Unable to connect. Please check your internet connection and try again.';
+    return "You're offline. Your local data is still available.";
   }
   if (msg.includes('rate limit') || msg.includes('too many requests')) {
     return 'Too many attempts. Please wait a moment and try again.';
   }
-  if (msg.includes('does not have an active user profile') || msg.includes('not linked to a company')) {
+  if (
+    msg.includes('account setup is incomplete') ||
+    msg.includes('not linked to a company') ||
+    msg.includes('currently inactive') ||
+    msg.includes('registration number already exists')
+  ) {
     return rawMessage;
   }
   return fallback;
@@ -56,18 +95,36 @@ function mapAuthErrorMessage(rawMessage: string, fallback: string): string {
 
 export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
   company,
+  initialNotice = 'none',
+  initialEmail = '',
   onAuthenticated,
 }) => {
   const { language, setLanguage, t } = useLanguage();
-  const [mode, setMode] = useState<AuthMode>('login');
+  const [mode, setMode] = useState<AuthMode>(() => {
+    if (initialNotice === 'expired_link') return 'expired';
+    if (initialNotice === 'missing_profile') return 'setup_company';
+    return 'login';
+  });
+
   const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => readStoredEmail(initialEmail));
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [rememberSession, setRememberSession] = useState(true);
-  const [error, setError] = useState('');
+
+  // New Company Owner Setup fields (used only when an authenticated user has no profile yet)
+  const [companyName, setCompanyName] = useState('');
+  const [registrationNo, setRegistrationNo] = useState('');
+  const [companyPhone, setCompanyPhone] = useState('');
+  const [companyAddress, setCompanyAddress] = useState('');
+
+  const [error, setError] = useState(() =>
+    initialNotice === 'auth_callback_error'
+      ? 'Your verification link could not be completed. Please sign in or request a new link.'
+      : ''
+  );
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -96,6 +153,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       return;
     }
 
+    saveStoredEmail(trimmedEmail);
     setIsSubmitting(true);
     try {
       const { data, error: authError } = await supabase.auth.signInWithPassword({
@@ -104,7 +162,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       });
 
       if (authError) {
-        setError(mapAuthErrorMessage(authError.message, t('Unable to sign in. Please check your credentials and try again.')));
+        setError(mapAuthErrorMessage(authError.message, t('Email or password is incorrect.')));
         return;
       }
 
@@ -113,9 +171,29 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
         return;
       }
 
-      const authContext = await getSupabaseAuthContext();
+      const resolution = await resolveSupabaseAuthState();
+      if (resolution.status === 'missing_profile') {
+        setFullName(resolution.fullName || '');
+        setMode('setup_company');
+        return;
+      }
+      if (resolution.status === 'inactive_profile') {
+        await supabase.auth.signOut();
+        setError(t('Your account is currently inactive. Please contact your administrator.'));
+        return;
+      }
+      if (resolution.status === 'missing_company') {
+        await supabase.auth.signOut();
+        setError(t('Your account is not linked to a company.'));
+        return;
+      }
+      if (resolution.status !== 'authenticated') {
+        setError(t('Unable to sign in. Please try again.'));
+        return;
+      }
+
       await syncManager.sync();
-      onAuthenticated(authContext.user);
+      onAuthenticated(resolution.user);
     } catch (reason) {
       const raw = reason instanceof Error ? reason.message : '';
       setError(mapAuthErrorMessage(raw, t('Unable to sign in. Please try again.')));
@@ -149,8 +227,11 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       return;
     }
 
+    saveStoredEmail(trimmedEmail);
     setIsSubmitting(true);
     try {
+      const redirectUrl = window.location.origin;
+
       const { data, error: signUpError } = await supabase.auth.signUp({
         email: trimmedEmail,
         password,
@@ -158,6 +239,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
           data: {
             full_name: trimmedName,
           },
+          emailRedirectTo: redirectUrl,
         },
       });
 
@@ -166,22 +248,68 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
         return;
       }
 
-      // Supabase returns an empty identities array when email already exists with confirmation enabled
+      // Empty identities means an account with this email already exists
       if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
         setError(t('An account with this email already exists. Please sign in instead.'));
         return;
       }
 
-      setSuccessMessage(
-        t(
-          'Account created successfully. Please verify your email if prompted, and contact your company administrator to link your account before signing in.'
-        )
-      );
+      if (data.session) {
+        const resolution = await resolveSupabaseAuthState();
+        if (resolution.status === 'authenticated') {
+          await syncManager.sync();
+          onAuthenticated(resolution.user);
+          return;
+        }
+        if (resolution.status === 'missing_profile') {
+          setMode('setup_company');
+          return;
+        }
+      }
+
       setPassword('');
       setConfirmPassword('');
+      setMode('verify_pending');
+      setSuccessMessage(t('Account created. Please check your email to verify your account.'));
     } catch (reason) {
       const raw = reason instanceof Error ? reason.message : '';
       setError(mapAuthErrorMessage(raw, t('Unable to create your account. Please try again.')));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResendVerification = async (event?: FormEvent<HTMLFormElement>) => {
+    event?.preventDefault();
+    setError('');
+    setSuccessMessage('');
+
+    const trimmedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError(t('Please enter a valid email address.'));
+      return;
+    }
+
+    saveStoredEmail(trimmedEmail);
+    setIsSubmitting(true);
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: 'signup',
+        email: trimmedEmail,
+        options: {
+          emailRedirectTo: window.location.origin,
+        },
+      });
+
+      if (resendError) {
+        setError(mapAuthErrorMessage(resendError.message, t('Unable to resend verification email. Please try again.')));
+        return;
+      }
+
+      setSuccessMessage(t('A new verification email has been sent. Please check your inbox.'));
+    } catch (reason) {
+      const raw = reason instanceof Error ? reason.message : '';
+      setError(mapAuthErrorMessage(raw, t('Unable to resend verification email. Please try again.')));
     } finally {
       setIsSubmitting(false);
     }
@@ -198,6 +326,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       return;
     }
 
+    saveStoredEmail(trimmedEmail);
     setIsSubmitting(true);
     try {
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
@@ -220,7 +349,66 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
     }
   };
 
-  const displayCompanyName = company.name || 'SRI KARPAGAM SMALL SAVINGS';
+  const handleCompleteCompanySetup = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError('');
+    setSuccessMessage('');
+
+    if (companyName.trim().length < 2) {
+      setError(t('Please enter your company name.'));
+      return;
+    }
+    if (registrationNo.trim().length < 2) {
+      setError(t('Please enter a valid registration number.'));
+      return;
+    }
+    if (companyPhone.trim().length < 7) {
+      setError(t('Please enter a valid company phone number.'));
+      return;
+    }
+    if (companyAddress.trim().length < 3) {
+      setError(t('Please enter your company address.'));
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const context = await completeOwnerCompanySetup({
+        companyName,
+        registrationNo,
+        phone: companyPhone,
+        address: companyAddress,
+        fullName,
+      });
+      await syncManager.sync();
+      onAuthenticated(context.user);
+    } catch (reason) {
+      const raw = reason instanceof Error ? reason.message : '';
+      setError(mapAuthErrorMessage(raw, t('Unable to complete company setup. Please try again.')));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSignOutFromSetup = async () => {
+    await supabase.auth.signOut();
+    switchMode('login');
+  };
+
+  const displayCompanyName = company.name && company.id !== 'cmp-001' ? company.name : 'Chit-Funds';
+
+  const subtitle =
+    mode === 'login'
+      ? t('Sign in to your account')
+      : mode === 'signup'
+      ? t('Create a new account')
+      : mode === 'forgot'
+      ? t('Reset your password')
+      : mode === 'expired'
+      ? t('Verification link expired')
+      : mode === 'verify_pending'
+      ? t('Verify your email')
+      : t('Complete your account setup');
 
   return (
     <main className="brand-splash min-h-screen flex items-center justify-center px-4 py-8 sm:px-6">
@@ -260,13 +448,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
             <h1 data-no-translate="true" className="company-name text-lg font-bold text-neutral-900 sm:text-xl">
               {displayCompanyName}
             </h1>
-            <p className="text-sm text-neutral-600">
-              {mode === 'login'
-                ? t('Sign in to your account')
-                : mode === 'signup'
-                ? t('Create a new account')
-                : t('Reset your password')}
-            </p>
+            <p className="text-sm text-neutral-600">{subtitle}</p>
           </div>
         </div>
 
@@ -440,10 +622,6 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
               </span>
             </label>
 
-            <p className="text-xs leading-5 text-neutral-500">
-              {t('New accounts must be approved and linked to a company by an administrator before accessing company data.')}
-            </p>
-
             {error && <AuthError message={error} />}
             {successMessage && <AuthSuccess message={successMessage} />}
 
@@ -466,6 +644,61 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
                 {t('Sign in')}
               </button>
             </p>
+          </form>
+        )}
+
+        {(mode === 'expired' || mode === 'verify_pending') && (
+          <form onSubmit={handleResendVerification} className="space-y-4" noValidate>
+            {mode === 'expired' ? (
+              <AuthError
+                message={t(
+                  'Your verification link has expired. Please request a new verification email.'
+                )}
+              />
+            ) : (
+              <AuthSuccess
+                message={
+                  successMessage ||
+                  t('Account created. Please check your email to verify your account.')
+                }
+              />
+            )}
+
+            <label className="block text-sm font-medium text-neutral-700">
+              {t('Email')}
+              <span className="relative mt-1 block">
+                <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
+                <input
+                  required
+                  type="email"
+                  autoComplete="email"
+                  placeholder="name@company.com"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  className="w-full rounded-lg border border-neutral-300 py-2.5 pl-10 pr-3 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </span>
+            </label>
+
+            {error && <AuthError message={error} />}
+            {mode === 'expired' && successMessage && <AuthSuccess message={successMessage} />}
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="theme-button-primary flex w-full items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-semibold transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`h-4 w-4 ${isSubmitting ? 'animate-spin' : ''}`} />
+              {isSubmitting ? t('Sending…') : t('Resend verification email')}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className="w-full rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+            >
+              {t('Back to login')}
+            </button>
           </form>
         )}
 
@@ -509,9 +742,89 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
                 onClick={() => switchMode('login')}
                 className="font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer"
               >
-                {t('Back to sign in')}
+                {t('Back to login')}
               </button>
             </p>
+          </form>
+        )}
+
+        {mode === 'setup_company' && (
+          <form onSubmit={handleCompleteCompanySetup} className="space-y-3.5" noValidate>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
+              {t(
+                'Your account setup is incomplete. If you are joining an existing company as staff, please contact your administrator. Otherwise, register your new company below.'
+              )}
+            </div>
+
+            <label className="block text-sm font-medium text-neutral-700">
+              {t('Company Name')}
+              <input
+                required
+                type="text"
+                placeholder="Enter company name"
+                value={companyName}
+                onChange={(event) => setCompanyName(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </label>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-medium text-neutral-700">
+                {t('Registration Number')}
+                <input
+                  required
+                  type="text"
+                  placeholder="REG/CF/2026/..."
+                  value={registrationNo}
+                  onChange={(event) => setRegistrationNo(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </label>
+
+              <label className="block text-sm font-medium text-neutral-700">
+                {t('Phone')}
+                <input
+                  required
+                  type="tel"
+                  placeholder="+91 ..."
+                  value={companyPhone}
+                  onChange={(event) => setCompanyPhone(event.target.value)}
+                  className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </label>
+            </div>
+
+            <label className="block text-sm font-medium text-neutral-700">
+              {t('Address')}
+              <input
+                required
+                type="text"
+                placeholder="Company address"
+                value={companyAddress}
+                onChange={(event) => setCompanyAddress(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </label>
+
+            {error && <AuthError message={error} />}
+
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="theme-button-primary flex w-full items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-semibold transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
+            >
+              <Building2 className="h-4 w-4" />
+              {isSubmitting ? t('Setting up company…') : t('Create Company & Continue')}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSignOutFromSetup}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+            >
+              <LogOut className="h-4 w-4" />
+              {t('Sign out')}
+            </button>
           </form>
         )}
       </section>

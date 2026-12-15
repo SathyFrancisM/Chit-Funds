@@ -6,71 +6,145 @@ export interface SupabaseAuthContext {
   company: CompanyProfile;
 }
 
-export async function getSupabaseAuthContext(): Promise<SupabaseAuthContext> {
-  const {
-    data: { user: authUser },
-    error: authError,
-  } = await supabase.auth.getUser();
+export type SupabaseAuthResolution =
+  | { status: 'unauthenticated' }
+  | { status: 'missing_profile'; email: string; fullName: string }
+  | { status: 'inactive_profile' }
+  | { status: 'missing_company' }
+  | { status: 'authenticated'; user: UserProfile; company: CompanyProfile };
 
-  if (authError) {
-    throw new Error(`Authentication error: ${authError.message}`);
+function mapUserProfile(profile: Record<string, unknown>): UserProfile {
+  return {
+    id: String(profile.id),
+    company_id: String(profile.company_id),
+    email: String(profile.email),
+    full_name: String(profile.full_name),
+    role: profile.role as UserProfile['role'],
+    is_active: Boolean(profile.is_active),
+    created_at: String(profile.created_at),
+  };
+}
+
+function mapCompanyProfile(company: Record<string, unknown>): CompanyProfile {
+  return {
+    id: String(company.id),
+    name: String(company.name),
+    registration_no: String(company.registration_no),
+    phone: String(company.phone),
+    email: String(company.email),
+    address: String(company.address),
+    currency: String(company.currency),
+    currency_symbol: String(company.currency_symbol),
+    receipt_prefix: String(company.receipt_prefix),
+    timezone: String(company.timezone),
+    created_at: String(company.created_at),
+  };
+}
+
+export async function resolveSupabaseAuthState(): Promise<SupabaseAuthResolution> {
+  const {
+    data: { session },
+    error: sessionError,
+  } = await supabase.auth.getSession();
+
+  if (sessionError) {
+    throw new Error('Unable to verify your session. Please sign in again.');
   }
 
+  const authUser = session?.user;
   if (!authUser) {
-    throw new Error('No authenticated Supabase user found.');
+    return { status: 'unauthenticated' };
   }
 
   const { data: profile, error: profileError } = await supabase
     .from('user_profiles')
     .select('*')
     .eq('id', authUser.id)
-    .eq('is_active', true)
-    .single();
+    .maybeSingle();
 
-  if (profileError || !profile) {
-    throw new Error(
-      'Your Supabase account does not have an active user profile.'
-    );
+  if (profileError) {
+    throw new Error('Unable to load your account profile. Please try again.');
+  }
+
+  if (!profile) {
+    return {
+      status: 'missing_profile',
+      email: authUser.email || '',
+      fullName: String(authUser.user_metadata?.full_name || ''),
+    };
+  }
+
+  if (!profile.is_active) {
+    return { status: 'inactive_profile' };
   }
 
   const { data: company, error: companyError } = await supabase
     .from('company_profiles')
     .select('*')
     .eq('id', profile.company_id)
-    .single();
+    .maybeSingle();
 
   if (companyError || !company) {
-    throw new Error(
-      'Your account is not linked to a company. Please contact the administrator.'
-    );
+    return { status: 'missing_company' };
   }
 
-  const authenticatedUser: UserProfile = {
-    id: profile.id,
-    company_id: profile.company_id,
-    email: profile.email,
-    full_name: profile.full_name,
-    role: profile.role,
-    is_active: profile.is_active,
-    created_at: profile.created_at,
+  return {
+    status: 'authenticated',
+    user: mapUserProfile(profile),
+    company: mapCompanyProfile(company),
   };
+}
 
-  const authenticatedCompany: CompanyProfile = {
-    id: company.id,
-    name: company.name,
-    registration_no: company.registration_no,
-    phone: company.phone,
-    email: company.email,
-    address: company.address,
-    currency: company.currency,
-    currency_symbol: company.currency_symbol,
-    receipt_prefix: company.receipt_prefix,
-    timezone: company.timezone,
-    created_at: company.created_at,
-  };
+export async function completeOwnerCompanySetup(params: {
+  companyName: string;
+  registrationNo: string;
+  phone: string;
+  address: string;
+  fullName?: string;
+}): Promise<SupabaseAuthContext> {
+  const { data, error } = await supabase.rpc('create_company_and_owner_profile', {
+    p_company_name: params.companyName,
+    p_registration_no: params.registrationNo,
+    p_phone: params.phone,
+    p_address: params.address,
+    p_full_name: params.fullName || null,
+  });
+
+  if (error || !data || !data.user || !data.company) {
+    const raw = error?.message?.toLowerCase() || '';
+    if (raw.includes('duplicate') || raw.includes('registration_no')) {
+      throw new Error('A company with this registration number already exists.');
+    }
+    if (raw.includes('already exists')) {
+      throw new Error('A profile already exists for this account. Please sign in again.');
+    }
+    throw new Error('Unable to complete company setup. Please check your details and try again.');
+  }
 
   return {
-    user: authenticatedUser,
-    company: authenticatedCompany,
+    user: mapUserProfile(data.user as Record<string, unknown>),
+    company: mapCompanyProfile(data.company as Record<string, unknown>),
+  };
+}
+
+export async function getSupabaseAuthContext(): Promise<SupabaseAuthContext> {
+  const resolution = await resolveSupabaseAuthState();
+
+  if (resolution.status === 'unauthenticated') {
+    throw new Error('Please sign in to continue.');
+  }
+  if (resolution.status === 'missing_profile') {
+    throw new Error('Your account setup is incomplete. Please complete company registration or contact your administrator.');
+  }
+  if (resolution.status === 'inactive_profile') {
+    throw new Error('Your account is currently inactive. Please contact your administrator.');
+  }
+  if (resolution.status === 'missing_company') {
+    throw new Error('Your account is not linked to a company.');
+  }
+
+  return {
+    user: resolution.user,
+    company: resolution.company,
   };
 }
