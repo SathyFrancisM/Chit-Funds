@@ -304,3 +304,25 @@ export interface ChitShuffleWinner {
   created_at: string;
 }
 
+export type SyncEntityType =
+  | 'company_profile'
+  | 'company_member'
+  | 'chit_scheme'
+  | 'chit_membership'
+  | 'installment_schedule'
+  | 'financial_transaction'
+  | 'transaction_allocation'
+  | 'audit_log'
+  | 'notification';
+
+export type SyncStatus = 'pending' | 'synced' | 'failed';
+
+export interface SyncMappingRecord {
+  entity_type: SyncEntityType;
+  local_id: string;
+  cloud_id: string | null;
+  sync_status: SyncStatus;
+  last_synced_at?: string;
+  last_error?: string;
+}
+

@@ -16,6 +16,8 @@ import { NotificationDrawer } from './components/reminders/NotificationDrawer';
 import { storageService } from './services/storage';
 import { localAuthService } from './services/localAuth';
 import { supabase } from './lib/supabase';
+import { syncManager } from './services/syncManager';
+import { getSupabaseAuthContext } from './services/supabaseauth';
 import {
   ChitScheme,
   CompanyMember,
@@ -27,16 +29,6 @@ import {
   NotificationItem,
   PendingChitMember,
 } from './types';
-
-async function testSupabase() {
-  const { data, error } = await supabase
-    .from('company_profiles')
-    .select('*')
-    .limit(1);
-
-  console.log('Supabase data:', data);
-  console.log('Supabase error:', error);
-}
 
 
 const DashboardView = lazy(() =>
@@ -74,10 +66,6 @@ export function App() {
     window.localStorage.setItem('app-theme', theme);
   }, [theme]);
 
-  useEffect(() => {
-    testSupabase();
-  }, []);
-
   // Navigation & View state
   const [currentTab, setCurrentTab] = useState<string>('dashboard');
   const [selectedChitId, setSelectedChitId] = useState<string | null>(null);
@@ -89,7 +77,7 @@ export function App() {
   const [company, setCompany] = useState<CompanyProfile>(() => storageService.getCompanyProfile());
   const [currentUser, setCurrentUser] = useState<UserProfile>(() => storageService.getCurrentUser());
   const [allUsers, setAllUsers] = useState<UserProfile[]>(() => storageService.getAllUsers());
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authStatus, setAuthStatus] = useState<'checking' | 'authenticated' | 'unauthenticated'>('checking');
   const [schemes, setSchemes] = useState<ChitScheme[]>(() => storageService.getSchemes());
   const [members, setMembers] = useState<CompanyMember[]>(() => storageService.getMembers());
   const [memberships, setMemberships] = useState<ChitMembership[]>(() => storageService.getMemberships());
@@ -130,23 +118,94 @@ export function App() {
     setNotifications(storageService.getNotifications());
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    syncManager.initialize(reloadData);
+
+    const restoreSession = async () => {
+      try {
+        const {
+          data: { session },
+          error,
+        } = await supabase.auth.getSession();
+
+        if (!active) return;
+
+        if (error || !session?.user) {
+          setAuthStatus('unauthenticated');
+          return;
+        }
+
+        if (navigator.onLine) {
+          try {
+            const authContext = await getSupabaseAuthContext();
+            if (!active) return;
+            storageService.setCurrentUser(authContext.user);
+            await syncManager.sync();
+          } catch (err) {
+            const msg = err instanceof Error ? err.message.toLowerCase() : '';
+            const isAuthInvalid =
+              msg.includes('authentication') ||
+              msg.includes('no authenticated') ||
+              msg.includes('does not have an active user profile') ||
+              msg.includes('not linked to a company');
+            if (isAuthInvalid) {
+              await supabase.auth.signOut();
+              if (active) setAuthStatus('unauthenticated');
+              return;
+            }
+            if (import.meta.env.DEV) {
+              console.warn('Continuing with cached workspace data:', err);
+            }
+          }
+        }
+
+        if (!active) return;
+        reloadData();
+        setAuthStatus('authenticated');
+      } catch {
+        if (active) setAuthStatus('unauthenticated');
+      }
+    };
+
+    void restoreSession();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === 'SIGNED_OUT' || !session) {
+        setAuthStatus('unauthenticated');
+        setSelectedChitId(null);
+        setActiveReceiptTx(null);
+        setActiveLedgerTarget(null);
+        setIsMobileSidebarOpen(false);
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [reloadData]);
+
   const unreadNotificationsCount = useMemo(() => {
     return notifications.filter((n) => !n.is_read).length;
   }, [notifications]);
 
   const handleAuthenticated = useCallback((user: UserProfile) => {
     storageService.setCurrentUser(user);
-    setCurrentUser(user);
-    setIsAuthenticated(true);
-  }, []);
+    reloadData();
+    setAuthStatus('authenticated');
+  }, [reloadData]);
 
   const handleLogout = useCallback(async () => {
     const { error } = await supabase.auth.signOut();
-    if (error) {
-      console.error('Supabase sign-out failed:', error);
+    if (error && import.meta.env.DEV) {
+      console.error('Sign-out error:', error);
     }
 
-    setIsAuthenticated(false);
+    setAuthStatus('unauthenticated');
     setCurrentTab('dashboard');
     setSelectedChitId(null);
     setActiveReceiptTx(null);
@@ -276,7 +335,26 @@ export function App() {
     return { chit, member, membership };
   }, [activeLedgerTarget, schemes, members, memberships]);
 
-  if (!isAuthenticated) {
+  if (authStatus === 'checking') {
+    return (
+      <main className="brand-splash min-h-screen flex flex-col items-center justify-center px-6 text-center text-white">
+        <img
+          src="/sri-karpagam-logo.png"
+          alt={company.name || 'SRI KARPAGAM SMALL SAVINGS'}
+          className="h-20 w-20 rounded-full object-contain shadow-lg"
+        />
+        <h1 data-no-translate="true" className="company-name mt-5 text-xl sm:text-2xl font-bold tracking-wide">
+          {company.name || 'SRI KARPAGAM SMALL SAVINGS'}
+        </h1>
+        <div className="mt-4 flex items-center gap-2.5 text-sm text-white/85">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+          <span>Loading your workspace…</span>
+        </div>
+      </main>
+    );
+  }
+
+  if (authStatus === 'unauthenticated') {
     return (
       <LocalAuthScreen
         company={company}
@@ -290,6 +368,7 @@ export function App() {
     <div className="app-shell min-h-screen flex flex-col font-sans">
       {/* Sidebar Navigation */}
       <Sidebar
+        company={company}
         currentTab={selectedChitId ? 'chits' : currentTab}
         onSelectTab={(tab) => {
           setSelectedChitId(null);
@@ -358,6 +437,7 @@ export function App() {
             />
           ) : currentTab === 'dashboard' ? (
             <DashboardView
+              company={company}
               currentUser={currentUser}
               schemes={schemes}
               members={members}

@@ -131,8 +131,8 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
     tamil: "தமிழ்",
   },
   ta: {
-    dashboard: "முகப்பு பலகை",
-    all_chits: "அனைத்து சீட்டுகள்",
+    dashboard: "டாஷ்போர்டு",
+    all_chits: "சீட்டு திட்டங்கள்",
     ledger: "முதன்மைப் பேரேடு",
     collections: "வசூல் பதிவேடு",
     cashbook: "ரொக்கப் புத்தகம்",
@@ -169,18 +169,18 @@ export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
     receipt: "ரசீது",
     undo: "செயல்தவிர்",
     redo: "மீண்டும் செய்",
-    edit: "திருத்துக",
-    unmark: "நீக்குக",
+    edit: "திருத்து",
+    unmark: "நீக்கு",
     undo_payment: "கட்டணம் செயல்தவிர்",
-    edit_payment: "கட்டணம் திருத்துக",
+    edit_payment: "கட்டணம் திருத்து",
     undo_shuffle: "குலுக்கல் செயல்தவிர்",
     resend_wa: "மீண்டும் வாட்ஸ்அப் செய்க",
     share_wa: "வாட்ஸ்அப்-ல் பகிர்க",
-    enroll_member: "உறுப்பினரைச் சேர்க்க",
-    remove: "நீக்குக",
+    enroll_member: "உறுப்பினரைச் சேர்",
+    remove: "நீக்கு",
     cancel: "ரத்து செய்",
     confirm: "உறுதிப்படுத்துக",
-    save: "மாற்றங்களைச் சேமி",
+    save: "சேமிக்க",
     update_redo: "திருத்தி மீண்டும் பதிவு செய்",
     confirm_receipt: "உறுதி செய்து ரசீது வழங்குக",
     chit_shuffle: "சீட்டுக் குலுக்கல்",
@@ -254,6 +254,45 @@ export const PHRASE_DICTIONARY: Record<string, string> = {
   "Collector": "வசூலிப்பாளர்",
   "Auditor": "தணிக்கையாளர்",
   "Staff": "ஊழியர்",
+
+  // Authentication & Status
+  "Sign in to your account": "உங்கள் கணக்கில் உள்நுழையவும்",
+  "Create a new account": "புதிய கணக்கை உருவாக்கவும்",
+  "Reset your password": "கடவுச்சொல்லை மீட்டமைக்கவும்",
+  "Email": "மின்னஞ்சல்",
+  "Password": "கடவுச்சொல்",
+  "Confirm Password": "கடவுச்சொல்லை உறுதிப்படுத்தவும்",
+  "Full Name": "முழுப் பெயர்",
+  "Remember session": "உள்நுழைவை நினைவில் கொள்க",
+  "Forgot password?": "கடவுச்சொல் மறந்துவிட்டதா?",
+  "Sign in": "உள்நுழைக",
+  "Signing in…": "உள்நுழைகிறது…",
+  "Sign up": "பதிவு செய்க",
+  "Create account": "கணக்கை உருவாக்குக",
+  "Creating account…": "கணக்கு உருவாக்கப்படுகிறது…",
+  "Already have an account?": "ஏற்கனவே கணக்கு உள்ளதா?",
+  "Don't have an account?": "கணக்கு இல்லையா?",
+  "Send reset link": "மீட்டமைப்பு இணைப்பை அனுப்புக",
+  "Sending…": "அனுப்புகிறது…",
+  "Back to sign in": "உள்நுழைவுக்குத் திரும்புக",
+  "Log out": "வெளியேறு",
+  "Synced": "இணைப்பில் உள்ளது",
+  "Offline": "இணையம் இல்லை",
+  "Loading your workspace…": "உங்கள் பணியிடம் தயாராகிறது…",
+  "Please enter a valid email address.": "சரியான மின்னஞ்சல் முகவரியை உள்ளிடவும்.",
+  "Please enter your password.": "உங்கள் கடவுச்சொல்லை உள்ளிடவும்.",
+  "Please enter your full name (at least 2 characters).": "உங்கள் முழுப் பெயரை உள்ளிடவும் (குறைந்தது 2 எழுத்துகள்).",
+  "Password must be at least 8 characters long.": "கடவுச்சொல் குறைந்தது 8 எழுத்துகள் இருக்க வேண்டும்.",
+  "Passwords do not match.": "கடவுச்சொற்கள் பொருந்தவில்லை.",
+  "An account with this email already exists. Please sign in instead.": "இந்த மின்னஞ்சலில் ஏற்கனவே கணக்கு உள்ளது. தயவுசெய்து உள்நுழையவும்.",
+  "New accounts must be approved and linked to a company by an administrator before accessing company data.": "நிறுவனத் தரவை அணுகும் முன் புதிய கணக்குகளை நிர்வாகி அங்கீகரித்து நிறுவனத்துடன் இணைக்க வேண்டும்.",
+  "Account created successfully. Please verify your email if prompted, and contact your company administrator to link your account before signing in.": "கணக்கு வெற்றிகரமாக உருவாக்கப்பட்டது. மின்னஞ்சலைச் சரிபார்த்து, உள்நுழையும் முன் உங்கள் நிறுவன நிர்வாகியைத் தொடர்பு கொள்ளவும்.",
+  "If an account exists for that email address, password reset instructions have been sent.": "இந்த மின்னஞ்சலில் கணக்கு இருந்தால், கடவுச்சொல் மீட்டமைப்பு வழிமுறைகள் அனுப்பப்பட்டுள்ளன.",
+  "Enter your registered email address and we will send you instructions to reset your password.": "பதிவு செய்யப்பட்ட மின்னஞ்சலை உள்ளிடவும்; கடவுச்சொல்லை மீட்டமைக்க வழிமுறைகள் அனுப்பப்படும்.",
+  "Unable to sign in. Please check your credentials and try again.": "உள்நுழைய முடியவில்லை. விவரங்களைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.",
+  "Unable to sign in. Please try again.": "உள்நுழைய முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
+  "Unable to create your account. Please try again.": "கணக்கை உருவாக்க முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
+  "Unable to send reset instructions. Please try again.": "மீட்டமைப்பு வழிமுறைகளை அனுப்ப முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
 
   // Dashboard Stats & Cards
   "Welcome back": "வணக்கம்",
@@ -576,7 +615,6 @@ export const PHRASE_DICTIONARY: Record<string, string> = {
   "Save Company Profile": "நிறுவன விவரங்களைச் சேமிக்க",
   "Company profile updated successfully!": "நிறுவன விவரங்கள் வெற்றிகரமாக சேமிக்கப்பட்டன!",
   "Add New Team Member": "புதிய உறுப்பினரைச் சேர்க்க",
-  "Full Name": "முழுப் பெயர்",
   "Email Address": "மின்னஞ்சல் முகவரி",
   "Role": "பொறுப்பு",
   "Add User": "பயனரைச் சேர்க்க",
@@ -758,13 +796,26 @@ const LanguageContext = createContext<LanguageContextType>({
 
 export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [language, setLanguageState] = useState<SupportedLanguage>(() => {
-    const saved = storageService.getPreference<SupportedLanguage>('language', 'en');
-    return saved === 'ta' || saved === 'en' ? saved : 'en';
+    try {
+      const fromStorage = storageService.getPreference<SupportedLanguage>('language', 'en');
+      if (fromStorage === 'ta' || fromStorage === 'en') return fromStorage;
+    } catch {
+      // Fallback to browser localStorage if storageService is not yet ready
+    }
+    const localSaved = typeof window !== 'undefined' ? window.localStorage.getItem('chitflow_app_language') : null;
+    return localSaved === 'ta' ? 'ta' : 'en';
   });
 
   const setLanguage = (lang: SupportedLanguage) => {
     setLanguageState(lang);
-    storageService.setPreference('language', lang);
+    try {
+      storageService.setPreference('language', lang);
+    } catch {
+      // Ignore if called before DB init
+    }
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('chitflow_app_language', lang);
+    }
     document.documentElement.lang = lang;
   };
 
@@ -887,7 +938,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
               if (tag === 'script' || tag === 'style' || tag === 'textarea' || tag === 'code') {
                 return NodeFilter.FILTER_REJECT;
               }
-              if (parent.getAttribute('data-no-translate') === 'true') {
+              if (parent.closest('[data-no-translate="true"]')) {
                 return NodeFilter.FILTER_REJECT;
               }
               return NodeFilter.FILTER_ACCEPT;

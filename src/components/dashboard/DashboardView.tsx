@@ -21,6 +21,7 @@ import {
 import {
   ChitScheme,
   CompanyMember,
+  CompanyProfile,
   FinancialTransaction,
   UserProfile,
 } from '../../types';
@@ -30,6 +31,7 @@ import { appendTamilMessageFooter, openWhatsAppDirect } from '../../utils/whatsa
 import { formatDisplayDate } from '../../utils/date';
 
 interface DashboardViewProps {
+  company: CompanyProfile;
   currentUser: UserProfile;
   schemes: ChitScheme[];
   members: CompanyMember[];
@@ -43,6 +45,7 @@ interface DashboardViewProps {
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
+  company,
   currentUser,
   schemes,
   members,
@@ -155,7 +158,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-neutral-500 mt-1">
-              {language === 'ta' ? 'நிறுவன நிர்வாகம்' : 'Company Administration'} • {formatDisplayDate(new Date())}
+              <span data-no-translate="true" className="font-medium text-neutral-700">{company.name}</span> • {formatDisplayDate(new Date())}
             </p>
           </div>
 

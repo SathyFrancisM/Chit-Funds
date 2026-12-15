@@ -14,6 +14,8 @@ import {
   ChitShuffleWinner,
   UpiBankAccount,
   isElectronicPaymentMethod,
+  SyncEntityType,
+  SyncMappingRecord,
 } from '../types';
 import { formatPaymentMethod, normalizePhoneNumber } from '../utils/financial';
 import { assertChitConfiguration, MAX_CHIT_MEMBERS } from '../utils/chitRules';
@@ -173,6 +175,7 @@ class StorageService {
     snapshot.reminder_history = snapshot.reminder_history || [];
     snapshot.shuffle_winners = snapshot.shuffle_winners || [];
     snapshot.preferences = snapshot.preferences || {};
+    snapshot.sync_mappings = snapshot.sync_mappings || [];
 
     COLLECTIONS.forEach((collection) => {
       this.state.set(collection, snapshot[collection]);
@@ -218,8 +221,10 @@ class StorageService {
         }
       });
     } catch (error) {
+    if (typeof window !== 'undefined') {
       const message = error instanceof Error ? error.message : 'Local SQLite write failed.';
       window.dispatchEvent(new CustomEvent('chitflow:database-error', { detail: { message } }));
+    }
       throw error;
     } finally {
       if (this.flushInProgress === write) this.flushInProgress = null;
@@ -266,8 +271,151 @@ class StorageService {
     const current = this.getCompanyProfile();
     const next = { ...current, ...updated };
     this.set('company', next);
+    this.markEntityPending('company_profile', next.id);
     this.logAudit('UPDATE_COMPANY_PROFILE', 'company_profile', next.id, 'Updated company business information');
     return next;
+  }
+
+  /**
+   * Synchronizes the company profile from Supabase without creating a duplicate audit log.
+   * Also migrates any legacy local company_id (e.g. 'cmp-001') to the cloud company UUID.
+   */
+  public syncCompanyProfileFromCloud(cloudCompany: CompanyProfile): CompanyProfile {
+    const current = this.getCompanyProfile();
+    const oldCompanyId = current.id;
+    const next: CompanyProfile = { ...current, ...cloudCompany };
+    this.set('company', next);
+
+    if (oldCompanyId && oldCompanyId !== next.id) {
+      const migrateList = <T extends { company_id: string }>(items: T[]): T[] =>
+        items.map((item) => (item.company_id === oldCompanyId ? { ...item, company_id: next.id } : item));
+
+      this.set('users', migrateList(this.getAllUsers()));
+      this.set('members', migrateList(this.getMembers()));
+      this.set('schemes', migrateList(this.getSchemes()));
+      this.set('transactions', migrateList(this.getTransactions()));
+      this.set('audit_logs', migrateList(this.getAuditLogs()));
+      const notifications = this.getNotifications().map((n) =>
+        n.company_id === oldCompanyId ? { ...n, company_id: next.id } : n
+      );
+      this.set('notifications', notifications);
+    }
+
+    this.upsertSyncMapping({
+      entity_type: 'company_profile',
+      local_id: next.id,
+      cloud_id: next.id,
+      sync_status: 'synced',
+      last_synced_at: new Date().toISOString(),
+    });
+    return next;
+  }
+
+  // ==================== Cloud Sync & ID Mapping Helpers ====================
+
+  private notifyLocalMutation(): void {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('chitflow:local-mutation'));
+    }
+  }
+
+  public getSyncMappings(): SyncMappingRecord[] {
+    return this.get<SyncMappingRecord[]>('sync_mappings', []);
+  }
+
+  public getSyncMapping(entityType: SyncEntityType, localId: string): SyncMappingRecord | undefined {
+    return this.getSyncMappings().find(
+      (m) => m.entity_type === entityType && m.local_id === localId
+    );
+  }
+
+  public findSyncMappingByCloudId(entityType: SyncEntityType, cloudId: string): SyncMappingRecord | undefined {
+    return this.getSyncMappings().find(
+      (m) => m.entity_type === entityType && m.cloud_id === cloudId
+    );
+  }
+
+  public upsertSyncMapping(mapping: SyncMappingRecord): void {
+    const list = [...this.getSyncMappings()];
+    const index = list.findIndex(
+      (m) => m.entity_type === mapping.entity_type && m.local_id === mapping.local_id
+    );
+    if (index >= 0) {
+      list[index] = mapping;
+    } else {
+      list.push(mapping);
+    }
+    this.set('sync_mappings', list);
+  }
+
+  public markEntityPending(entityType: SyncEntityType, localId: string): void {
+    const existing = this.getSyncMapping(entityType, localId);
+    this.upsertSyncMapping({
+      entity_type: entityType,
+      local_id: localId,
+      cloud_id: existing?.cloud_id ?? null,
+      sync_status: 'pending',
+      last_synced_at: existing?.last_synced_at,
+      last_error: undefined,
+    });
+    this.notifyLocalMutation();
+  }
+
+  public markEntitySynced(entityType: SyncEntityType, localId: string, cloudId: string): void {
+    this.upsertSyncMapping({
+      entity_type: entityType,
+      local_id: localId,
+      cloud_id: cloudId,
+      sync_status: 'synced',
+      last_synced_at: new Date().toISOString(),
+      last_error: undefined,
+    });
+  }
+
+  public markEntityFailed(entityType: SyncEntityType, localId: string, error: string): void {
+    const existing = this.getSyncMapping(entityType, localId);
+    this.upsertSyncMapping({
+      entity_type: entityType,
+      local_id: localId,
+      cloud_id: existing?.cloud_id ?? null,
+      sync_status: 'failed',
+      last_synced_at: existing?.last_synced_at,
+      last_error: error,
+    });
+  }
+
+  public getPendingSyncCount(): number {
+    return this.getSyncMappings().filter((m) => m.sync_status !== 'synced').length;
+  }
+
+  public setMembersFromCloud(members: CompanyMember[]): void {
+    this.set('members', members);
+  }
+
+  public setSchemesFromCloud(schemes: ChitScheme[]): void {
+    this.set('schemes', schemes);
+  }
+
+  public setMembershipsFromCloud(memberships: ChitMembership[]): void {
+    this.set('memberships', memberships);
+  }
+
+  public setTransactionsFromCloud(transactions: FinancialTransaction[]): void {
+    this.set('transactions', transactions);
+  }
+
+  public setAuditLogsFromCloud(logs: AuditLog[]): void {
+    this.set('audit_logs', logs.slice(0, 200));
+  }
+
+  public setNotificationsFromCloud(notifications: NotificationItem[]): void {
+    this.set('notifications', notifications.slice(0, 100));
+  }
+
+  public setUsersFromCloud(users: UserProfile[]): void {
+    if (users.length > 0) {
+      this.set('users', users);
+    }
   }
 
   // Current User Session
@@ -342,6 +490,7 @@ class StorageService {
 
     members.unshift(newMember);
     this.set('members', members);
+    this.markEntityPending('company_member', newMember.id);
     this.logAudit('CREATE_MEMBER', 'company_member', newMember.id, `Registered member: ${newMember.full_name}`);
     return newMember;
   }
@@ -360,6 +509,7 @@ class StorageService {
 
     members[index] = updated;
     this.set('members', members);
+    this.markEntityPending('company_member', id);
     this.logAudit('UPDATE_MEMBER', 'company_member', id, `Updated contact details for ${updated.full_name}`);
     return updated;
   }
@@ -392,6 +542,7 @@ class StorageService {
 
     schemes.unshift(newScheme);
     this.set('schemes', schemes);
+    this.markEntityPending('chit_scheme', newScheme.id);
     this.logAudit('CREATE_SCHEME', 'chit_scheme', newScheme.id, `Created scheme: ${newScheme.name} (${newScheme.scheme_code})`);
     return newScheme;
   }
@@ -501,6 +652,15 @@ class StorageService {
     this.set('schemes', schemes);
     this.set('members', updatedMembersList);
     this.set('memberships', newMembershipsList);
+    this.markEntityPending('chit_scheme', newScheme.id);
+    newMembershipsList
+      .filter((m) => m.chit_id === newScheme.id)
+      .forEach((m) => {
+        if (!this.getSyncMapping('company_member', m.member_id)) {
+          this.markEntityPending('company_member', m.member_id);
+        }
+        this.markEntityPending('chit_membership', m.id);
+      });
 
     this.logAudit(
       'CREATE_CHIT_WITH_MEMBERS',
@@ -525,6 +685,7 @@ class StorageService {
 
     schemes[index] = updated;
     this.set('schemes', schemes);
+    this.markEntityPending('chit_scheme', id);
     this.logAudit('UPDATE_SCHEME', 'chit_scheme', id, `Updated scheme details for ${updated.name}`);
     return updated;
   }
@@ -595,6 +756,7 @@ class StorageService {
 
     memberships.push(newMembership);
     this.set('memberships', memberships);
+    this.markEntityPending('chit_membership', newMembership.id);
 
     const member = this.getMemberById(memberId);
     this.logAudit(
@@ -617,6 +779,7 @@ class StorageService {
     memberships[index].removal_reason = reason;
 
     this.set('memberships', memberships);
+    this.markEntityPending('chit_membership', membershipId);
     this.logAudit(
       'REMOVE_MEMBER_SEAT',
       'chit_membership',
@@ -718,6 +881,7 @@ class StorageService {
 
     transactions.unshift(newTx);
     this.set('transactions', transactions);
+    this.markEntityPending('financial_transaction', newTx.id);
 
     const methodDesc = `${formatPaymentMethod(params.payment_method)}${
       isElectronicPaymentMethod(params.payment_method) && params.bank_account
@@ -793,6 +957,7 @@ class StorageService {
     if (params.transaction_date) target.transaction_date = params.transaction_date;
 
     this.set('transactions', transactions);
+    this.markEntityPending('financial_transaction', target.id);
 
     this.logAudit(
       'UPDATE_PAYMENT',
@@ -850,6 +1015,7 @@ class StorageService {
 
     transactions.unshift(newTx);
     this.set('transactions', transactions);
+    this.markEntityPending('financial_transaction', newTx.id);
 
     this.logAudit(
       'RECORD_FINANCIAL_ENTRY',
@@ -883,6 +1049,7 @@ class StorageService {
     target.reversed_at = new Date().toISOString();
 
     this.set('transactions', transactions);
+    this.markEntityPending('financial_transaction', target.id);
 
     this.logAudit(
       'REVERSE_TRANSACTION',
@@ -926,6 +1093,7 @@ class StorageService {
 
     logs.unshift(entry);
     this.set('audit_logs', logs.slice(0, 200));
+    this.markEntityPending('audit_log', entry.id);
   }
 
   // Notifications
@@ -953,6 +1121,7 @@ class StorageService {
     };
     list.unshift(item);
     this.set('notifications', list.slice(0, 100));
+    this.markEntityPending('notification', item.id);
     return item;
   }
 
@@ -962,12 +1131,14 @@ class StorageService {
     if (item) {
       item.is_read = true;
       this.set('notifications', list);
+      this.markEntityPending('notification', item.id);
     }
   }
 
   public markAllNotificationsRead(): void {
     const list = this.getNotifications().map((n) => ({ ...n, is_read: true }));
     this.set('notifications', list);
+    list.forEach((n) => this.markEntityPending('notification', n.id));
   }
 
   // ==================== WhatsApp Reminder Templates ====================

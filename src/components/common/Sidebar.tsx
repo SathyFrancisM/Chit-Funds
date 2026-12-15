@@ -11,10 +11,11 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
-import { UserProfile } from '../../types';
+import { CompanyProfile, UserProfile } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 
 interface SidebarProps {
+  company: CompanyProfile;
   currentTab: string;
   onSelectTab: (tab: string) => void;
   currentUser: UserProfile;
@@ -25,6 +26,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  company,
   currentTab,
   onSelectTab,
   currentUser,
@@ -65,15 +67,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex items-center gap-2.5">
             <img
               src="/sri-karpagam-logo.png"
-              alt="SRI KARPAGAM SMALL SAVINGS — ஸ்ரீ கற்பகம் சிறுசேமிப்புத் திட்டம்"
+              alt={company.name}
               className="h-12 w-9 shrink-0 object-contain"
             />
             <div className="min-w-0">
-              <span className="brand-name company-name block text-[10px] font-bold leading-tight tracking-wide">
-                SRI KARPAGAM
-              </span>
-              <span className="brand-name company-name block text-[10px] font-bold leading-tight tracking-wide">
-                SMALL SAVINGS
+              <span data-no-translate="true" className="brand-name company-name block text-[11px] font-bold leading-tight tracking-wide truncate">
+                {company.name}
               </span>
               <span className="brand-tamil block text-[9px] leading-tight">
                 ஸ்ரீ கற்பகம் சிறுசேமிப்புத் திட்டம்

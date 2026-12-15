@@ -21,6 +21,7 @@ const COLLECTIONS = [
   'preferences',
   'installment_schedules',
   'transaction_allocations',
+  'sync_mappings',
 ] as const;
 
 export type LocalCollection = (typeof COLLECTIONS)[number];
@@ -135,6 +136,17 @@ const schema = `
     key TEXT PRIMARY KEY NOT NULL,
     value_json TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS sync_mappings (
+    entity_type TEXT NOT NULL,
+    local_id TEXT NOT NULL,
+    cloud_id TEXT,
+    sync_status TEXT NOT NULL DEFAULT 'pending' CHECK(sync_status IN ('pending', 'synced', 'failed')),
+    last_synced_at TEXT,
+    last_error TEXT,
+    PRIMARY KEY (entity_type, local_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_sync_mappings_cloud ON sync_mappings(entity_type, cloud_id);
+  CREATE INDEX IF NOT EXISTS idx_sync_mappings_status ON sync_mappings(sync_status);
 `;
 
 const rowJson = (row: unknown): string => JSON.stringify(row);
@@ -228,7 +240,7 @@ class LocalDatabase {
     const db = this.requireConnection();
     const [company, users, members, schemes, memberships, transactions, auditLogs,
       notifications, templates, reminderHistory, shuffleWinners, installmentSchedules,
-      transactionAllocations, currentUser, preferences] =
+      transactionAllocations, syncMappings, currentUser, preferences] =
       await Promise.all([
         db.query('SELECT data_json FROM company_profiles ORDER BY rowid'),
         db.query('SELECT data_json FROM user_profiles ORDER BY rowid'),
@@ -243,6 +255,7 @@ class LocalDatabase {
         db.query('SELECT data_json, prize_amount_paise FROM shuffle_winners ORDER BY rowid'),
         db.query('SELECT data_json FROM installment_schedules ORDER BY chit_id,installment_no'),
         db.query('SELECT id,transaction_id,installment_no,amount_paise FROM transaction_allocations ORDER BY rowid'),
+        db.query('SELECT entity_type,local_id,cloud_id,sync_status,last_synced_at,last_error FROM sync_mappings ORDER BY rowid'),
         db.query("SELECT value_json FROM app_preferences WHERE key = 'current_user'"),
         db.query("SELECT key, value_json FROM app_preferences WHERE key != 'current_user'"),
       ]);
@@ -284,6 +297,7 @@ class LocalDatabase {
       shuffle_winners: winnerParsed,
       installment_schedules: parseJsonRows(installmentSchedules.values),
       transaction_allocations: transactionAllocations.values || [],
+      sync_mappings: syncMappings.values || [],
       current_user: currentUser.values?.[0]
         ? JSON.parse(String(currentUser.values[0].value_json))
         : undefined,
@@ -491,6 +505,22 @@ class LocalDatabase {
         statement: `INSERT INTO app_preferences(key,value_json) VALUES(?,?)
           ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json`,
         values: [key, rowJson(value)],
+      }));
+    }
+    if (dirtyKeys.has('sync_mappings')) {
+      const mappings = collectionArray(snapshot, 'sync_mappings');
+      sets.push({ statement: 'DELETE FROM sync_mappings', values: [] });
+      mappings.forEach((row) => sets.push({
+        statement: `INSERT INTO sync_mappings(entity_type,local_id,cloud_id,sync_status,last_synced_at,last_error)
+          VALUES(?,?,?,?,?,?)`,
+        values: [
+          row.entity_type,
+          row.local_id,
+          row.cloud_id ?? null,
+          row.sync_status || 'pending',
+          row.last_synced_at ?? null,
+          row.last_error ?? null,
+        ],
       }));
     }
 

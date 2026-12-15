@@ -107,10 +107,10 @@ export const Header: React.FC<HeaderProps> = ({
           {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
         </button>
 
-        {/* Environment / Storage Indicator Badge */}
+        {/* Connection Status Indicator */}
         <div className="hidden md:flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-800 text-xs font-medium">
-          <span className="w-1.5 h-1.5 rounded-full bg-neutral-900" />
-          <span>{t('local_database', 'On-device SQLite')}</span>
+          <span className={`w-1.5 h-1.5 rounded-full ${typeof navigator !== 'undefined' && !navigator.onLine ? 'bg-amber-500' : 'bg-emerald-600'}`} />
+          <span>{typeof navigator !== 'undefined' && !navigator.onLine ? t('Offline') : t('Synced')}</span>
         </div>
 
         {/* Authenticated account and logout */}
