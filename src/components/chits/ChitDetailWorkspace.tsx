@@ -800,7 +800,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
         />
       )}
       {activeTab === 'members' && !isSegregationViewOpen && (
-        <div className="w-full min-w-0 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xs">
+        <div className="w-full min-w-0 max-h-[calc(100dvh-8rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-neutral-200 bg-white shadow-xs">
           {/* Header & Filter Controls */}
           <div className="p-4 border-b border-neutral-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">

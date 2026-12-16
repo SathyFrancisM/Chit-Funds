@@ -501,6 +501,7 @@ export const PHRASE_DICTIONARY: Record<string, string> = {
   "Cash": "ரொக்கம்",
   "UPI": "UPI",
   "Bank Transfer": "வங்கிப் பரிமாற்றம்",
+  "Net Banking": "நெட் பேங்கிங்",
   "Please select a chit scheme.": "தயவுசெய்து ஒரு சீட்டுத் திட்டத்தைத் தேர்ந்தெடுக்கவும்.",
   "Please select an enrolled subscriber member.": "தயவுசெய்து பதிவு செய்த உறுப்பினரைத் தேர்ந்தெடுக்கவும்.",
   "Please enter a valid payment amount greater than zero.": "பூஜ்ஜியத்தை விட அதிகமான சரியான தொகையை உள்ளிடவும்.",
@@ -703,8 +704,84 @@ export const DYNAMIC_PATTERNS: Array<{ regex: RegExp; replace: (...args: any[]) 
   { regex: /^#(\d+)$/i, replace: (_, n) => `#${n}` },
 ];
 
+const REVERSE_PHRASE_DICTIONARY = Object.entries(PHRASE_DICTIONARY).reduce<Record<string, string>>(
+  (translations, [english, tamil]) => {
+    if (!translations[tamil]) translations[tamil] = english;
+    return translations;
+  },
+  {}
+);
+Object.entries(TRANSLATIONS.ta).forEach(([key, tamil]) => {
+  const english = TRANSLATIONS.en[key];
+  if (english && !REVERSE_PHRASE_DICTIONARY[tamil]) {
+    REVERSE_PHRASE_DICTIONARY[tamil] = english;
+  }
+});
+REVERSE_PHRASE_DICTIONARY['குலுக்கல் வெற்றியாளர்'] = 'Winner';
+
+const REVERSE_DYNAMIC_PATTERNS: Array<{ regex: RegExp; replace: (...args: string[]) => string }> = [
+  { regex: /^அனைத்தும்\s*\(\s*(\d+)\s*\)$/i, replace: (_, count) => `All (${count})` },
+  { regex: /^செலுத்தப்படாதவை\s*\(\s*(\d+)\s*\)$/i, replace: (_, count) => `Unpaid (${count})` },
+  { regex: /^பகுதித் தொகை\s*\(\s*(\d+)\s*\)$/i, replace: (_, count) => `Partial (${count})` },
+  { regex: /^செலுத்தப்பட்டவை\s*\(\s*(\d+)\s*\)$/i, replace: (_, count) => `Paid (${count})` },
+  { regex: /^செலுத்தப்பட்டது\s*\((₹[\d,]+)\)$/i, replace: (_, amount) => `Paid (${amount})` },
+  { regex: /^அனைத்தையும் தேர்ந்தெடு\s*\(\s*(\d+)\s*\)$/i, replace: (_, count) => `Select All (${count})` },
+  { regex: /^தேர்ந்தெடுத்தவருக்கு அனுப்புக\s*\(\s*(\d+)\s*\)$/i, replace: (_, count) => `Send to Selected (${count})` },
+  { regex: /^அனைவருக்கும் அனுப்புக\s*\(\s*(\d+)\s*\)$/i, replace: (_, count) => `Send to Everyone (${count})` },
+  { regex: /^உறுப்பினர்கள்\s*\((\d+\/\d+)\)$/i, replace: (_, count) => `Members (${count})` },
+  { regex: /^வசூல்\s*\((\d+)\)$/i, replace: (_, count) => `Collections (${count})` },
+  { regex: /^மாதம்\s*#?(\d+)\s+வெற்றியாளர்$/i, replace: (_, month) => `Month #${month} Winner` },
+  { regex: /^மாதம்\s*#?(\d+)$/i, replace: (_, month) => `Month #${month}` },
+  { regex: /^மாதம்\s*(\d+)\s*\/\s*(\d+)$/i, replace: (_, month, duration) => `Month ${month} / ${duration}` },
+  { regex: /^(\d+)\s*\/\s*(\d+)\s*இருக்கைகள் நிரம்பின$/i, replace: (_, filled, total) => `${filled} of ${total} seats filled` },
+  { regex: /^(\d+)\s*\/\s*(\d+)\s*மாதாந்திர குலுக்கல்கள் முடிந்தது$/i, replace: (_, completed, total) => `${completed} of ${total} monthly shuffling rounds completed` },
+  { regex: /^முதிர்வடைய இன்னும்\s+(\d+)\s+மாதங்கள்$/i, replace: (_, count) => `${count} months to planned maturity` },
+  { regex: /^(\d+)\s+இருக்கைகள்\s*×\s*(₹[\d,]+)\/மாதம்$/i, replace: (_, seats, amount) => `${seats} seats × ${amount}/mo` },
+  { regex: /^ரொக்கம்:\s*(₹[\d,]+)\s*•\s*UPI:\s*(₹[\d,]+)$/i, replace: (_, cash, upi) => `Cash: ${cash} • UPI: ${upi}` },
+  { regex: /^ரொக்கம்:\s*(₹[\d,]+)$/i, replace: (_, amount) => `Cash: ${amount}` },
+  { regex: /^UPI:\s*(₹[\d,]+)$/i, replace: (_, amount) => `UPI: ${amount}` },
+  { regex: /^(\d+)\s+ரசீதுகள் காட்டப்படுகின்றன$/i, replace: (_, count) => `Showing ${count} receipts` },
+  { regex: /^நடப்பு வசூல்:\s*(₹[\d,]+)$/i, replace: (_, amount) => `Active Total: ${amount}` },
+  { regex: /^வடிகட்டப்பட்ட மொத்தம்:\s*(₹[\d,]+)$/i, replace: (_, amount) => `Filtered Total: ${amount}` },
+  { regex: /^(\d+)\s+திட்டங்கள் விரைவில் முதிர்வடைகின்றன$/i, replace: (_, count) => `${count} schemes nearing maturity` },
+  { regex: /^(\d+)\s+உறுப்பினர்கள் சீட்டுகளில் உள்ளனர்$/i, replace: (_, count) => `${count} contacts in chits` },
+  { regex: /^வணக்கம்,\s*(.+)$/i, replace: (_, name) => `Welcome back, ${name}` },
+  { regex: /^(\d+)\s*\/\s*(\d+)\s*தேர்ந்தெடுக்கப்பட்டது$/i, replace: (_, selected, total) => `${selected} of ${total} selected` },
+  { regex: /^தொடங்கியது\s*(.*?)\s*•\s*முதிர்வு\s*(.*?)\s*•\s*(\d+)\s*மாதங்கள்\s*•\s*தவணை\s*(.*)$/i, replace: (_, start, maturity, months, due) => `Started ${start} • Maturity ${maturity} • ${months} Months • Due on ${due}` },
+  { regex: /^மாதம்\s*(\d+)-ஆம் தேதி$/i, replace: (_, day) => {
+    const number = Number(day);
+    const suffix = number % 100 >= 11 && number % 100 <= 13
+      ? 'th'
+      : number % 10 === 1
+      ? 'st'
+      : number % 10 === 2
+      ? 'nd'
+      : number % 10 === 3
+      ? 'rd'
+      : 'th';
+    return `Due on ${number}${suffix}`;
+  } },
+];
+
+export const translateText = (text: string, language: SupportedLanguage): string => {
+  const trimmed = text.trim();
+  if (!trimmed) return text;
+
+  const dictionary = language === 'ta' ? PHRASE_DICTIONARY : REVERSE_PHRASE_DICTIONARY;
+  const exactTranslation = dictionary[trimmed];
+  if (exactTranslation) return text.replace(trimmed, exactTranslation);
+
+  const patterns = language === 'ta' ? DYNAMIC_PATTERNS : REVERSE_DYNAMIC_PATTERNS;
+  for (const { regex, replace } of patterns) {
+    if (regex.test(trimmed)) {
+      return text.replace(trimmed, trimmed.replace(regex, replace));
+    }
+  }
+  return text;
+};
+
 export const translateStatus = (status: string, language: SupportedLanguage): string => {
-  if (language !== 'ta') return status;
+  if (language !== 'ta') return translateText(status, language);
   const s = status.toLowerCase();
   if (s === 'paid') return 'முழுமையாகச் செலுத்தப்பட்டது';
   if (s === 'unpaid') return 'செலுத்தப்படவில்லை';
@@ -720,7 +797,7 @@ export const translateStatus = (status: string, language: SupportedLanguage): st
 };
 
 export const translateRole = (role: string, language: SupportedLanguage): string => {
-  if (language !== 'ta') return role;
+  if (language !== 'ta') return translateText(role, language);
   const r = role.toLowerCase();
   if (r === 'owner') return 'உரிமையாளர் / நிர்வாகி';
   if (r === 'collector') return 'வசூலிப்பாளர்';
@@ -738,7 +815,7 @@ export const translatePaymentMethod = (method: string, language: SupportedLangua
     neft: 'NEFT',
     net_banking: 'Net Banking',
   };
-  if (language !== 'ta') return englishLabels[m] || method;
+  if (language !== 'ta') return englishLabels[m] || translateText(method, language);
   if (m === 'cash') return 'ரொக்கம்';
   if (m === 'upi') return 'UPI';
   if (m === 'bank_transfer') return 'வங்கிப் பரிமாற்றம்';
@@ -748,7 +825,24 @@ export const translatePaymentMethod = (method: string, language: SupportedLangua
 };
 
 export const translateMonthName = (month: string | number, language: SupportedLanguage): string => {
-  if (language !== 'ta') return String(month);
+  if (language !== 'ta') {
+    const englishMonths: Record<string, string> = {
+      'ஜனவரி': 'January',
+      'பிப்ரவரி': 'February',
+      'மார்ச்': 'March',
+      'ஏப்ரல்': 'April',
+      'மே': 'May',
+      'ஜூன்': 'June',
+      'ஜூலை': 'July',
+      'ஆகஸ்ட்': 'August',
+      'செப்டம்பர்': 'September',
+      'அக்டோபர்': 'October',
+      'நவம்பர்': 'November',
+      'டிசம்பர்': 'December',
+    };
+    const value = String(month);
+    return englishMonths[value] || translateText(value, language);
+  }
   const tamilMonths: Record<string, string> = {
     '1': 'மாதம் 1', '2': 'மாதம் 2', '3': 'மாதம் 3', '4': 'மாதம் 4', '5': 'மாதம் 5',
     '6': 'மாதம் 6', '7': 'மாதம் 7', '8': 'மாதம் 8', '9': 'மாதம் 9', '10': 'மாதம் 10',
@@ -822,7 +916,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
   const t = useMemo(() => {
     return (keyOrText: string, defaultText?: string): string => {
       if (language === 'en') {
-        return TRANSLATIONS.en[keyOrText] || defaultText || keyOrText;
+        return TRANSLATIONS.en[keyOrText] || translateText(defaultText || keyOrText, language);
       }
       
       // 1. Exact key match in TRANSLATIONS.ta
@@ -893,40 +987,6 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
 
       isTranslating = true;
       try {
-        if (language === 'en') {
-          // In English mode, React JSX is already English.
-          // Restore any cached text if previously translated
-          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-          let currentNode = walker.nextNode();
-          while (currentNode) {
-            if ((currentNode as any).__origText !== undefined) {
-              if (currentNode.nodeValue !== (currentNode as any).__origText) {
-                currentNode.nodeValue = (currentNode as any).__origText;
-              }
-              delete (currentNode as any).__origText;
-            }
-            currentNode = walker.nextNode();
-          }
-
-          // Restore placeholders
-          const inputs = root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[placeholder], textarea[placeholder]');
-          inputs.forEach((input) => {
-            if ((input as any).__origPlaceholder !== undefined) {
-              input.setAttribute('placeholder', (input as any).__origPlaceholder);
-            }
-          });
-
-          // Restore titles
-          const titled = root.querySelectorAll<HTMLElement>('[title]');
-          titled.forEach((el) => {
-            if ((el as any).__origTitle !== undefined) {
-              el.setAttribute('title', (el as any).__origTitle);
-            }
-          });
-          return;
-        }
-
-        // Language is Tamil ('ta')
         const walker = document.createTreeWalker(
           root,
           NodeFilter.SHOW_TEXT,
@@ -948,68 +1008,73 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
 
         let currentNode = walker.nextNode();
         while (currentNode) {
-          if ((currentNode as any).__origText === undefined) {
-            (currentNode as any).__origText = currentNode.nodeValue || '';
-          }
-
-          const raw = (currentNode as any).__origText;
-          const text = raw.trim();
-
-          if (text) {
-            let target = '';
-            if (PHRASE_DICTIONARY[text]) {
-              target = raw.replace(text, PHRASE_DICTIONARY[text]);
-            } else {
-              for (const { regex, replace } of DYNAMIC_PATTERNS) {
-                if (regex.test(text)) {
-                  target = raw.replace(text, text.replace(regex, replace));
-                  break;
-                }
+          const textNode = currentNode as any;
+          if (language === 'en') {
+            if (textNode.__origText !== undefined) {
+              if (currentNode.nodeValue === textNode.__translatedText) {
+                currentNode.nodeValue = textNode.__origText;
               }
+              delete textNode.__origText;
+              delete textNode.__translatedText;
             }
-            if (target && currentNode.nodeValue !== target) {
-              currentNode.nodeValue = target;
+            const raw = currentNode.nodeValue || '';
+            const target = translateText(raw, language);
+            if (currentNode.nodeValue !== target) currentNode.nodeValue = target;
+          } else {
+            if (
+              textNode.__origText === undefined ||
+              (textNode.__translatedText !== undefined &&
+                currentNode.nodeValue !== textNode.__translatedText)
+            ) {
+              textNode.__origText = currentNode.nodeValue || '';
             }
+            const raw = textNode.__origText as string;
+            const target = translateText(raw, language);
+            if (currentNode.nodeValue !== target) currentNode.nodeValue = target;
+            textNode.__translatedText = target;
           }
-
           currentNode = walker.nextNode();
         }
 
-        // Synchronize input and textarea placeholders
-        const inputs = root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input[placeholder], textarea[placeholder]');
-        inputs.forEach((input) => {
-          if ((input as any).__origPlaceholder === undefined) {
-            (input as any).__origPlaceholder = input.getAttribute('placeholder') || '';
-          }
-          const ph = ((input as any).__origPlaceholder || '').trim();
-          if (ph) {
-            let targetPh = '';
-            if (PHRASE_DICTIONARY[ph]) {
-              targetPh = PHRASE_DICTIONARY[ph];
-            } else {
-              for (const { regex, replace } of DYNAMIC_PATTERNS) {
-                if (regex.test(ph)) {
-                  targetPh = ph.replace(regex, replace);
-                  break;
-                }
+        const syncAttribute = (element: HTMLElement, attribute: string, cacheKey: string) => {
+          const translatedKey = `${cacheKey}Translated`;
+          if (language === 'en') {
+            if ((element as any)[cacheKey] !== undefined) {
+              if (element.getAttribute(attribute) === (element as any)[translatedKey]) {
+                element.setAttribute(attribute, (element as any)[cacheKey]);
               }
+              delete (element as any)[cacheKey];
+              delete (element as any)[translatedKey];
             }
-            if (targetPh && input.getAttribute('placeholder') !== targetPh) {
-              input.setAttribute('placeholder', targetPh);
-            }
+            const value = element.getAttribute(attribute) || '';
+            const translated = translateText(value, language);
+            if (translated !== value) element.setAttribute(attribute, translated);
+            return;
           }
-        });
 
-        // Synchronize title attributes (tooltips)
-        const titled = root.querySelectorAll<HTMLElement>('[title]');
-        titled.forEach((el) => {
-          if ((el as any).__origTitle === undefined) {
-            (el as any).__origTitle = el.getAttribute('title') || '';
+          if (
+            (element as any)[cacheKey] === undefined ||
+            ((element as any)[translatedKey] !== undefined &&
+              element.getAttribute(attribute) !== (element as any)[translatedKey])
+          ) {
+            (element as any)[cacheKey] = element.getAttribute(attribute) || '';
           }
-          const title = ((el as any).__origTitle || '').trim();
-          if (title && PHRASE_DICTIONARY[title] && el.getAttribute('title') !== PHRASE_DICTIONARY[title]) {
-            el.setAttribute('title', PHRASE_DICTIONARY[title]);
+          const value = (element as any)[cacheKey] as string;
+          const translated = translateText(value, language);
+          if (translated !== element.getAttribute(attribute)) {
+            element.setAttribute(attribute, translated);
           }
+          (element as any)[translatedKey] = translated;
+        };
+
+        root.querySelectorAll<HTMLElement>(
+          'input[placeholder], textarea[placeholder], [title], [aria-label], [alt]'
+        ).forEach((element) => {
+          if (element.closest('[data-no-translate="true"]')) return;
+          if (element.hasAttribute('placeholder')) syncAttribute(element, 'placeholder', '__origPlaceholder');
+          if (element.hasAttribute('title')) syncAttribute(element, 'title', '__origTitle');
+          if (element.hasAttribute('aria-label')) syncAttribute(element, 'aria-label', '__origAriaLabel');
+          if (element.hasAttribute('alt')) syncAttribute(element, 'alt', '__origAlt');
         });
       } finally {
         isTranslating = false;
