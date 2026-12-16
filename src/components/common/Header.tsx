@@ -3,8 +3,8 @@ import {
   Menu,
   Search,
   Bell,
-  Plus,
   UserCheck,
+  UserRound,
   LogOut,
   Sun,
   Moon,
@@ -16,7 +16,7 @@ interface HeaderProps {
   onToggleMobileSidebar: () => void;
   onOpenNotifications: () => void;
   unreadCount: number;
-  onOpenCreateChit: () => void;
+  onOpenProfile: () => void;
   currentUser: UserProfile;
   onLogout: () => void;
   searchQuery: string;
@@ -29,7 +29,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleMobileSidebar,
   onOpenNotifications,
   unreadCount,
-  onOpenCreateChit,
+  onOpenProfile,
   currentUser,
   onLogout,
   searchQuery,
@@ -146,13 +146,15 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </button>
 
-        {/* Prominent Quick Action (+) Button */}
+        {/* Profile */}
         <button
-          onClick={onOpenCreateChit}
-          className="h-9 px-2 sm:px-4 rounded-lg bg-[#111111] hover:bg-[#262626] text-white flex items-center space-x-1.5 text-xs font-semibold shadow-sm active:scale-95 transition-all cursor-pointer"
+          onClick={onOpenProfile}
+          className="flex h-9 items-center gap-1.5 rounded-lg border border-neutral-200 px-2 text-xs font-semibold text-neutral-700 hover:bg-neutral-50 cursor-pointer sm:px-3"
+          aria-label={t('Profile')}
+          title={t('Profile')}
         >
-          <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">{t('new_chit', 'New Chit')}</span>
+          <UserRound className="w-4 h-4" />
+          <span className="hidden sm:inline">{t('Profile')}</span>
         </button>
       </div>
     </header>

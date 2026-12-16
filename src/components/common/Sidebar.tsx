@@ -7,9 +7,9 @@ import {
   WalletCards,
   Bell,
   Settings,
-  Plus,
   ShieldCheck,
   UserCheck,
+  UserRound,
 } from 'lucide-react';
 import { CompanyProfile, UserProfile } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
@@ -20,7 +20,7 @@ interface SidebarProps {
   onSelectTab: (tab: string) => void;
   currentUser: UserProfile;
   unreadCount: number;
-  onOpenCreateChit: () => void;
+  onOpenProfile: () => void;
   isMobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -31,7 +31,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectTab,
   currentUser,
   unreadCount,
-  onOpenCreateChit,
+  onOpenProfile,
   isMobileOpen,
   onCloseMobile,
 }) => {
@@ -81,17 +81,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         </div>
 
-        {/* Quick Action Button */}
+        {/* Profile Action */}
         <div className="p-4">
           <button
             onClick={() => {
-              onOpenCreateChit();
+              onOpenProfile();
               if (isMobileOpen) onCloseMobile();
             }}
             className="w-full h-10 px-4 rounded-lg bg-[#111111] hover:bg-[#262626] text-white flex items-center justify-center space-x-2 text-sm font-semibold transition-all shadow-sm active:scale-[0.98]"
+            aria-label={t('Profile')}
           >
-            <Plus className="w-4 h-4" />
-            <span>{t('Create New Chit')}</span>
+            <UserRound className="w-4 h-4" />
+            <span>{t('Profile')}</span>
           </button>
         </div>
 

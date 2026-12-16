@@ -1,3 +1,4 @@
+import { jsPDF } from 'jspdf';
 import { formatDisplayDate } from './date';
 
 export interface ReportPdfColumn {
@@ -24,7 +25,6 @@ export async function downloadReportPdf({
   filename,
   orientation = 'landscape',
 }: ReportPdfOptions): Promise<void> {
-  const { jsPDF } = await import('jspdf');
   const pdf = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();

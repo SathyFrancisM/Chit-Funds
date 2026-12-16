@@ -96,6 +96,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     let totalGrossCollected = 0;
     let cashCollected = 0;
     let upiCollected = 0;
+    let totalOutgoing = 0;
 
     filteredTransactions.forEach((tx) => {
       if (tx.transaction_type === 'collection' || tx.transaction_type === 'adjustment') {
@@ -105,6 +106,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         } else {
           upiCollected += tx.amount;
         }
+      } else if (tx.transaction_type === 'payout' || tx.transaction_type === 'expense') {
+        totalOutgoing += tx.amount;
       }
     });
 
@@ -128,6 +131,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       totalGrossCollected,
       cashCollected,
       upiCollected,
+      totalOutgoing,
       outstandingAmount,
       nearingMaturityCount: nearingMaturity.length,
     };
@@ -370,6 +374,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </span>
             <ArrowUpRight className="w-3.5 h-3.5 text-[#a88a57] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
           </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab('ledger')}
+          className="w-full text-left rounded-xl border border-red-200 bg-red-50 p-5"
+        >
+          <span className="text-xs font-semibold uppercase tracking-wider text-red-700">Total Outgoing</span>
+          <div className="mt-2 text-2xl font-bold text-red-900">{formatCurrency(metrics.totalOutgoing)}</div>
+          <p className="mt-2 text-[11px] text-red-700">Including Chit Shuffle transactions</p>
         </button>
       </div>
 

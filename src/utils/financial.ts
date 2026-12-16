@@ -489,7 +489,9 @@ export function calculateChitCashbook(
     if (tx.transaction_type === 'collection') {
       description = `Installment #${tx.installment_no || 'Misc'} received`;
     } else if (tx.transaction_type === 'payout') {
-      description = `Prize/Auction payout disbursed`;
+      description = tx.category === 'chit_shuffle'
+        ? 'Chit Shuffle'
+        : 'Prize/Auction payout disbursed';
     } else if (tx.transaction_type === 'expense') {
       description = `Operational expense`;
     } else if (tx.transaction_type === 'reversal') {

@@ -276,7 +276,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
         amount: parsedAmount,
         transaction_date: shuffleDate,
         notes: shuffleNotes.trim() || undefined,
-        reference_id: `CHIT-SHUFFLE-${chit.id}-${roundNumber}-${membership.id}`,
+        reference_id: `CHIT-SHUFFLE-${chit.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${roundNumber}-${membership.id}`,
       });
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Unable to record the Chit Shuffle. Please try again.');
@@ -357,7 +357,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
         amount: parsedAmount,
         transaction_date: shuffleDate,
         notes: shuffleNotes.trim() || undefined,
-        reference_id: `CHIT-SHUFFLE-${chit.id}-${roundNumber}-${membership.id}`,
+        reference_id: `CHIT-SHUFFLE-${chit.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${roundNumber}-${membership.id}`,
       });
     } catch (error) {
       window.alert(error instanceof Error ? error.message : 'Unable to record the Chit Shuffle. Please try again.');

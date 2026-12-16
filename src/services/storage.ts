@@ -12,12 +12,13 @@ import {
   WhatsAppTemplate,
   ReminderHistoryItem,
   ChitShuffleWinner,
+  InstallmentScheduleItem,
   UpiBankAccount,
   isElectronicPaymentMethod,
   SyncEntityType,
   SyncMappingRecord,
 } from '../types';
-import { formatPaymentMethod, normalizePhoneNumber } from '../utils/financial';
+import { formatPaymentMethod, generateInstallmentSchedule, normalizePhoneNumber } from '../utils/financial';
 import { assertChitConfiguration, MAX_CHIT_MEMBERS } from '../utils/chitRules';
 import { COLLECTIONS, LocalCollection, LocalSnapshot, localDatabase } from './localDatabase';
 
@@ -236,6 +237,41 @@ class StorageService {
     throw new Error(
       'Financial history is retained. To permanently clear this private database, clear SRI KARPAGAM SMALL SAVINGS application storage in Android settings.'
     );
+  }
+
+  public async clearLocalData(): Promise<void> {
+    for (const collection of COLLECTIONS) {
+      if (collection === 'company') {
+        this.state.set(collection, DEFAULT_COMPANY);
+      } else if (collection === 'users') {
+        this.state.set(collection, []);
+      } else if (collection === 'current_user') {
+        this.state.set(collection, undefined);
+      } else if (collection === 'preferences') {
+        this.state.set(collection, {});
+      } else {
+        this.state.set(collection, []);
+      }
+      this.dirtyCollections.add(collection);
+      this.revisions.set(collection, (this.revisions.get(collection) || 0) + 1);
+    }
+    this.initialized = true;
+    await this.flush();
+  }
+
+  public exportData(): Record<string, unknown> {
+    return {
+      exported_at: new Date().toISOString(),
+      company: this.getCompanyProfile(),
+      user: this.getCurrentUser(),
+      members: this.getMembers(),
+      chit_schemes: this.getSchemes(),
+      memberships: this.getMemberships(),
+      transactions: this.getTransactions(),
+      installment_schedules: this.getInstallmentSchedules(),
+      notifications: this.getNotifications(),
+      shuffle_winners: this.getShuffleWinners(),
+    };
   }
 
   private scheduleFlush(): void {
@@ -517,6 +553,22 @@ class StorageService {
   // Schemes
   public getSchemes(): ChitScheme[] {
     return this.get<ChitScheme[]>('schemes', []);
+  }
+
+  public getInstallmentSchedules(chitId?: string): InstallmentScheduleItem[] {
+    const schemes = chitId
+      ? this.getSchemes().filter((scheme) => scheme.id === chitId)
+      : this.getSchemes();
+
+    return schemes.flatMap((scheme) =>
+      generateInstallmentSchedule(
+        scheme.start_date,
+        scheme.duration_months,
+        scheme.due_day,
+        scheme.monthly_installment_amount,
+        scheme.total_seats
+      )
+    );
   }
 
   public getSchemeById(id: string): ChitScheme | undefined {

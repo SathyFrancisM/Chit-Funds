@@ -1,39 +1,35 @@
 import React, { useState } from 'react';
 import {
   Building2,
-  Users,
-  ShieldCheck,
-  Database,
-  CheckCircle2,
-  UserPlus,
+  Download,
+  Languages,
+  LogOut,
+  Trash2,
+  UserRound,
 } from 'lucide-react';
-import { CompanyProfile, UserProfile, AuditLog } from '../../types';
-import { formatDisplayDateTime } from '../../utils/date';
+import { CompanyProfile, UserProfile } from '../../types';
+import { useLanguage } from '../../context/LanguageContext';
+import { storageService } from '../../services/storage';
 
 interface SettingsViewProps {
   company: CompanyProfile;
   currentUser: UserProfile;
-  allUsers: UserProfile[];
-  auditLogs: AuditLog[];
   onUpdateCompany: (updated: Partial<CompanyProfile>) => void;
-  onAddUser: (
-    user: Omit<UserProfile, 'id' | 'created_at'>,
-    username: string,
-    password: string
-  ) => Promise<void>;
+  onLogout: () => void;
+  initialTab?: 'profile' | 'language' | 'business' | 'data';
+  onBack?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   company,
   currentUser,
-  allUsers,
-  auditLogs,
   onUpdateCompany,
-  onAddUser,
+  onLogout,
+  initialTab = 'profile',
+  onBack,
 }) => {
-  const [activeTab, setActiveTab] = useState<'company' | 'users' | 'audit' | 'database'>('company');
-
-  // Company Form state
+  const { language, setLanguage, t, translateRole } = useLanguage();
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [name, setName] = useState(company.name);
   const [regNo, setRegNo] = useState(company.registration_no);
   const [phone, setPhone] = useState(company.phone);
@@ -41,17 +37,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [address, setAddress] = useState(company.address);
   const [receiptPrefix, setReceiptPrefix] = useState(company.receipt_prefix);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [clearError, setClearError] = useState('');
 
-  // New User state
-  const [newUserName, setNewUserName] = useState('');
-  const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserRole, setNewUserRole] = useState<'owner' | 'staff'>('staff');
-  const [newUserPassword, setNewUserPassword] = useState('');
-  const [newUserError, setNewUserError] = useState('');
-  const [isCreatingUser, setIsCreatingUser] = useState(false);
+  const tabs = [
+    { id: 'profile' as const, label: t('Profile'), icon: UserRound },
+    { id: 'language' as const, label: t('Language'), icon: Languages },
+    { id: 'business' as const, label: t('Business Information'), icon: Building2 },
+    { id: 'data' as const, label: t('Data'), icon: Download },
+  ];
 
-  const handleSaveCompany = (e: React.FormEvent) => {
-    e.preventDefault();
+  const downloadData = () => {
+    const payload = storageService.exportData();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `chit-funds-export-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const clearLocalData = async () => {
+    setClearError('');
+    if (!window.confirm('This will permanently remove locally stored application data from this device. Continue?')) return;
+    if (window.prompt('Type DELETE to confirm clearing local data.') !== 'DELETE') return;
+    try {
+      await storageService.clearLocalData();
+      window.alert('Local application data cleared.');
+      window.location.reload();
+    } catch (error) {
+      setClearError(error instanceof Error ? error.message : 'Unable to clear local data.');
+    }
+  };
+
+  const saveBusiness = (event: React.FormEvent) => {
+    event.preventDefault();
     onUpdateCompany({
       name: name.trim(),
       registration_no: regNo.trim(),
@@ -61,347 +83,98 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       receipt_prefix: receiptPrefix.trim(),
     });
     setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 3000);
-  };
-
-  const handleCreateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newUserName.trim() || !newUserEmail.trim() || newUserPassword.length < 8) return;
-
-    setNewUserError('');
-    setIsCreatingUser(true);
-    try {
-      await onAddUser(
-        {
-          company_id: company.id,
-          full_name: newUserName.trim(),
-          email: newUserEmail.trim(),
-          role: newUserRole,
-          is_active: true,
-        },
-        newUserEmail.trim(),
-        newUserPassword
-      );
-      setNewUserName('');
-      setNewUserEmail('');
-      setNewUserPassword('');
-    } catch (reason) {
-      setNewUserError(reason instanceof Error ? reason.message : 'Could not create the user account.');
-    } finally {
-      setIsCreatingUser(false);
-    }
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="bg-white border border-neutral-200 rounded-xl p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center space-x-2">
-            <span className="w-2 h-2 rounded-full bg-[#111111]" />
-            <h1 className="text-xl sm:text-2xl font-bold text-[#111111] tracking-tight">
-              Company Administration & Settings
-            </h1>
-          </div>
-          <p className="text-xs sm:text-sm text-neutral-500 mt-1">
-            System configuration, user roles, security audit trail, and database backups
-          </p>
-        </div>
+    <div className="mx-auto max-w-5xl space-y-5">
+      {onBack && (
+        <button type="button" onClick={onBack} className="flex items-center gap-1 text-sm font-semibold text-neutral-700">
+          <span aria-hidden="true">←</span> {t('Back')}
+        </button>
+      )}
+      <h1 className="text-xl font-bold text-neutral-950 sm:text-2xl">{t(initialTab === 'profile' ? 'Profile' : 'Settings')}</h1>
 
-      </div>
-
-      {/* Tabs */}
-      <div className="bg-white border border-neutral-200 rounded-xl p-2 flex items-center space-x-1 text-xs">
-        {[
-          { id: 'company', label: 'Company Profile', icon: Building2 },
-          { id: 'users', label: 'Staff & Roles', icon: Users },
-          { id: 'audit', label: 'Security Audit Log', icon: ShieldCheck },
-          { id: 'database', label: 'Data Management & Demo', icon: Database },
-        ].map((tab) => {
+      <div className="flex gap-2 overflow-x-auto rounded-xl border border-neutral-200 bg-white p-2">
+        {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (
             <button
               key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-lg font-medium transition-colors ${
-                isActive
-                  ? 'bg-[#111111] text-white font-semibold'
-                  : 'text-neutral-600 hover:text-[#111111] hover:bg-neutral-50'
-              }`}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold ${isActive ? 'bg-neutral-950 text-white' : 'text-neutral-600 hover:bg-neutral-100'}`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
+              <Icon className="h-4 w-4" />
+              {tab.label}
             </button>
           );
         })}
       </div>
 
-      {/* 1. COMPANY PROFILE TAB */}
-      {activeTab === 'company' && (
-        <div className="bg-white border border-neutral-200 rounded-xl p-6">
-          <h2 className="text-base font-bold text-[#111111] mb-1">Company Business Information</h2>
-          <p className="text-xs text-neutral-500 mb-6">
-            Details printed on subscriber receipts, reports, and official ledger statements
-          </p>
-
-          <form onSubmit={handleSaveCompany} className="space-y-4 max-w-2xl">
-            {saveSuccess && (
-              <div className="p-3 bg-neutral-100 border border-neutral-300 rounded-lg text-xs text-neutral-900 flex items-center space-x-2">
-                <CheckCircle2 className="w-4 h-4 text-[#111111]" />
-                <span>Company information updated successfully!</span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#111111] mb-1">
-                  Registered Company Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#111111] mb-1">
-                  Chit Fund Registration / ROC No *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={regNo}
-                  onChange={(e) => setRegNo(e.target.value)}
-                  className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-                />
-              </div>
+      {activeTab === 'profile' && (
+        <section className="rounded-xl border border-neutral-200 bg-white p-5 sm:p-6">
+          <div className="flex items-center gap-4">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-neutral-950 text-xl font-bold text-white">
+              {currentUser.full_name.charAt(0).toUpperCase()}
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-[#111111] mb-1">
-                  Official Phone *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#111111] mb-1">
-                  Official Email *
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-[#111111] mb-1">
-                  Receipt Number Prefix *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={receiptPrefix}
-                  onChange={(e) => setReceiptPrefix(e.target.value)}
-                  className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-                />
-              </div>
-            </div>
-
             <div>
-              <label className="block text-xs font-semibold text-[#111111] mb-1">
-                Registered Head Office Address *
-              </label>
-              <textarea
-                rows={2}
-                required
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-              />
+              <h2 className="text-lg font-bold">{currentUser.full_name}</h2>
+              <p className="text-sm text-neutral-600">{currentUser.email}</p>
+              <p className="mt-1 text-xs font-semibold text-neutral-500">{translateRole(currentUser.role)}</p>
             </div>
+          </div>
+          <div className="mt-5 rounded-lg border border-neutral-200 p-4 text-sm">
+            <span className="text-neutral-500">Business</span>
+            <p data-no-translate="true" className="mt-1 font-semibold text-neutral-950">{company.name}</p>
+          </div>
+          <button type="button" onClick={onLogout} className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 px-4 py-2.5 text-sm font-semibold text-red-700">
+            <LogOut className="h-4 w-4" /> {t('Log out')}
+          </button>
+        </section>
+      )}
 
-            <div className="pt-2">
-              <button
-                type="submit"
-                className="px-5 py-2 text-xs font-semibold bg-[#111111] hover:bg-[#262626] text-white rounded-lg transition-colors shadow-sm"
-              >
-                Save Company Changes
-              </button>
+      {activeTab === 'language' && (
+        <section className="rounded-xl border border-neutral-200 bg-white p-5 sm:p-6">
+          <h2 className="text-base font-bold">{t('Language')}</h2>
+          <div className="mt-4 flex gap-2">
+            <button type="button" onClick={() => setLanguage('en')} className={`rounded-lg border px-4 py-2.5 text-sm font-semibold ${language === 'en' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-300'}`}>English</button>
+            <button type="button" onClick={() => setLanguage('ta')} className={`rounded-lg border px-4 py-2.5 text-sm font-semibold ${language === 'ta' ? 'border-neutral-950 bg-neutral-950 text-white' : 'border-neutral-300'}`}>தமிழ்</button>
+          </div>
+        </section>
+      )}
+
+      {activeTab === 'business' && (
+        <section className="rounded-xl border border-neutral-200 bg-white p-5 sm:p-6">
+          <h2 className="text-base font-bold">{t('Business Information')}</h2>
+          <form onSubmit={saveBusiness} className="mt-4 grid gap-4 sm:grid-cols-2">
+            <label className="text-xs font-semibold">Business Name<input required value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
+            <label className="text-xs font-semibold">Registration Number<input required value={regNo} onChange={(e) => setRegNo(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
+            <label className="text-xs font-semibold">Phone<input required value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
+            <label className="text-xs font-semibold">Email<input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
+            <label className="text-xs font-semibold sm:col-span-2">Address<textarea required rows={2} value={address} onChange={(e) => setAddress(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
+            <label className="text-xs font-semibold sm:col-span-2">Receipt Prefix<input required value={receiptPrefix} onChange={(e) => setReceiptPrefix(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
+            <div className="sm:col-span-2">
+              <button type="submit" className="rounded-lg bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white">{saveSuccess ? t('Saved') : t('Save Changes')}</button>
             </div>
           </form>
-        </div>
+        </section>
       )}
 
-      {/* 2. USERS & ROLES TAB */}
-      {activeTab === 'users' && (
-        <div className="space-y-6">
-          {/* Add User form (Only Owner can add) */}
-          {currentUser.role === 'owner' ? (
-            <div className="bg-white border border-neutral-200 rounded-xl p-6">
-              <h2 className="text-base font-bold text-[#111111] mb-1">Add Authorized Staff Operator</h2>
-              <p className="text-xs text-neutral-500 mb-4">
-                Staff can record payments and view ledgers; Owner retains full configuration and reversal privileges. The email is also the login username.
-              </p>
-
-              <form onSubmit={handleCreateUser} className="grid grid-cols-1 gap-3 items-end sm:grid-cols-2 lg:grid-cols-5">
-                <div>
-                  <label className="block text-xs font-semibold text-[#111111] mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    required
-                    value={newUserName}
-                    onChange={(e) => setNewUserName(e.target.value)}
-                    placeholder="e.g. Anand Sharma"
-                    className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#111111] mb-1">Email</label>
-                  <input
-                    type="email"
-                    required
-                    value={newUserEmail}
-                    onChange={(e) => setNewUserEmail(e.target.value)}
-                    placeholder="anand@company.com"
-                    className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#111111] mb-1">Role</label>
-                  <select
-                    value={newUserRole}
-                    onChange={(e) => setNewUserRole(e.target.value as any)}
-                    className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-                  >
-                    <option value="staff">Staff (Collections & Ledgers)</option>
-                    <option value="owner">Owner (Full Administrator)</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#111111] mb-1">Password (8+ characters)</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={8}
-                    autoComplete="new-password"
-                    value={newUserPassword}
-                    onChange={(e) => setNewUserPassword(e.target.value)}
-                    className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={isCreatingUser}
-                  className="px-4 py-2 text-xs font-semibold bg-[#111111] hover:bg-[#262626] text-white rounded-lg transition-colors shadow-sm flex items-center justify-center space-x-1 disabled:opacity-60"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>Create User</span>
-                </button>
-                {newUserError && (
-                  <p role="alert" className="text-xs text-red-700 sm:col-span-2 lg:col-span-5">
-                    {newUserError}
-                  </p>
-                )}
-              </form>
-            </div>
-          ) : (
-            <div className="p-4 bg-neutral-100 rounded-xl text-xs text-neutral-700">
-              User account management is restricted to Company Owner.
-            </div>
-          )}
-
-          {/* User list */}
-          <div className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-xs">
-            <div className="p-4 border-b border-neutral-200">
-              <h2 className="text-sm font-bold text-[#111111]">Active Company Operators</h2>
-            </div>
-            <div className="divide-y divide-neutral-100">
-              {allUsers.map((u) => (
-                <div key={u.id} className="p-4 flex items-center justify-between">
-                  <div>
-                    <span className="font-bold text-sm text-[#111111]">{u.full_name}</span>
-                    <span className="block text-xs text-neutral-500">{u.email}</span>
-                  </div>
-                  <span className="px-2.5 py-1 text-xs font-bold uppercase rounded-md bg-neutral-200 text-neutral-800">
-                    {u.role}
-                  </span>
-                </div>
-              ))}
-            </div>
+      {activeTab === 'data' && (
+        <section className="space-y-4">
+          <div className="rounded-xl border border-neutral-200 bg-white p-5 sm:p-6">
+            <h2 className="text-base font-bold">{t('Export Data')}</h2>
+            <p className="mt-1 text-sm text-neutral-600">Download local business records as JSON. Passwords and session credentials are not included.</p>
+            <button type="button" onClick={downloadData} className="mt-4 flex items-center gap-2 rounded-lg bg-neutral-950 px-4 py-2.5 text-sm font-semibold text-white"><Download className="h-4 w-4" /> {t('Download My Data')}</button>
           </div>
-        </div>
-      )}
-
-      {/* 3. AUDIT LOG TAB */}
-      {activeTab === 'audit' && (
-        <div className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-xs">
-          <div className="p-4 border-b border-neutral-200 flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-[#111111]">Financial & Security Audit Trail</h2>
-              <p className="text-xs text-neutral-500">Immutable record of all scheme updates, payments & reversals</p>
-            </div>
-            <span className="text-xs font-mono text-neutral-500">
-              {auditLogs.length} events logged
-            </span>
+          <div className="rounded-xl border border-red-200 bg-red-50 p-5 sm:p-6">
+            <h2 className="text-base font-bold text-red-900">{t('Clear Local Data')}</h2>
+            <p className="mt-1 text-sm text-red-800">This permanently removes locally stored application data from this device. Cloud data is not deleted.</p>
+            {clearError && <p role="alert" className="mt-2 text-sm text-red-700">{clearError}</p>}
+            <button type="button" onClick={() => void clearLocalData()} className="mt-4 flex items-center gap-2 rounded-lg border border-red-300 bg-white px-4 py-2.5 text-sm font-semibold text-red-700"><Trash2 className="h-4 w-4" /> {t('Clear Local Data')}</button>
           </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-semibold uppercase tracking-wider text-[11px]">
-                <tr>
-                  <th className="px-4 py-3">Timestamp</th>
-                  <th className="px-4 py-3">Operator</th>
-                  <th className="px-4 py-3">Action</th>
-                  <th className="px-4 py-3">Entity</th>
-                  <th className="px-4 py-3">Audit Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-100 text-neutral-800">
-                {auditLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-neutral-50/60">
-                    <td className="px-4 py-3 font-mono text-neutral-500">
-                      {formatDisplayDateTime(log.created_at)}
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-[#111111]">{log.user_name}</td>
-                    <td className="px-4 py-3 font-mono text-[11px] font-bold text-neutral-900">{log.action}</td>
-                    <td className="px-4 py-3 text-neutral-500 uppercase text-[10px]">{log.entity_type}</td>
-                    <td className="px-4 py-3 text-neutral-700 max-w-md">{log.details}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* 4. DATABASE & DEMO TAB */}
-      {activeTab === 'database' && (
-        <div className="space-y-6">
-          <div className="bg-white border border-neutral-200 rounded-xl p-6">
-            <h2 className="text-base font-bold text-[#111111] mb-1">Private on-device database</h2>
-            <p className="text-xs text-neutral-600">
-              SRI KARPAGAM SMALL SAVINGS stores business records in its private SQLite database on this device. Android startup verifies SQLCipher encryption before opening the application. No cloud synchronization or in-app database export is enabled.
-            </p>
-            <p className="text-xs text-neutral-600 mt-3">
-              Clearing application storage or uninstalling SRI KARPAGAM SMALL SAVINGS permanently removes these records. This action cannot be undone.
-            </p>
-          </div>
-        </div>
+        </section>
       )}
     </div>
   );

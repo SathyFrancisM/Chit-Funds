@@ -14,7 +14,6 @@ import { ReversalModal } from './components/payments/ReversalModal';
 import { AddCashbookEntryModal } from './components/cashbook/AddCashbookEntryModal';
 import { NotificationDrawer } from './components/reminders/NotificationDrawer';
 import { storageService } from './services/storage';
-import { localAuthService } from './services/localAuth';
 import { supabase } from './lib/supabase';
 import { syncManager } from './services/syncManager';
 import { resolveSupabaseAuthState, SupabaseAuthContext } from './services/supabaseauth';
@@ -25,7 +24,6 @@ import {
   FinancialTransaction,
   UserProfile,
   CompanyProfile,
-  AuditLog,
   NotificationItem,
   PendingChitMember,
 } from './types';
@@ -84,7 +82,6 @@ export function App() {
   const [members, setMembers] = useState<CompanyMember[]>(() => storageService.getMembers());
   const [memberships, setMemberships] = useState<ChitMembership[]>(() => storageService.getMemberships());
   const [transactions, setTransactions] = useState<FinancialTransaction[]>(() => storageService.getTransactions());
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(() => storageService.getAuditLogs());
   const [notifications, setNotifications] = useState<NotificationItem[]>(() => storageService.getNotifications());
 
   // Modal states
@@ -116,7 +113,6 @@ export function App() {
     setMembers(storageService.getMembers());
     setMemberships(storageService.getMemberships());
     setTransactions(storageService.getTransactions());
-    setAuditLogs(storageService.getAuditLogs());
     setNotifications(storageService.getNotifications());
   }, []);
 
@@ -396,18 +392,31 @@ export function App() {
   if (authStatus === 'checking') {
     const loadingTitle = company.name && company.id !== 'cmp-001' ? company.name : 'Chit-Funds';
     return (
-      <main className="brand-splash min-h-screen flex flex-col items-center justify-center px-6 text-center text-white">
-        <img
-          src="/sri-karpagam-logo.png"
-          alt={loadingTitle}
-          className="h-20 w-20 rounded-full object-contain shadow-lg"
-        />
-        <h1 data-no-translate="true" className="company-name mt-5 text-xl sm:text-2xl font-bold tracking-wide">
-          {loadingTitle}
-        </h1>
-        <div className="mt-4 flex items-center gap-2.5 text-sm text-white/85">
-          <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-          <span>Loading your workspace…</span>
+      <main className="brand-splash brand-splash--intro relative min-h-screen flex flex-col items-center justify-center overflow-hidden px-6 text-center text-white">
+        <div className="brand-splash-sparkles" aria-hidden="true">
+          {['✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧'].map((symbol, index) => (
+            <span key={index}>{symbol}</span>
+          ))}
+        </div>
+        <div className="brand-splash-content flex flex-col items-center">
+          <div className="brand-logo-sparkle">
+            <img
+              src="/sri-karpagam-logo.png"
+              alt={loadingTitle}
+              className="startup-app-logo h-28 w-28 rounded-full object-contain bg-white p-2 shadow-2xl sm:h-36 sm:w-36"
+            />
+            <div className="brand-logo-sparkles" aria-hidden="true">
+              {['✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧'].map((symbol, index) => (
+                <span key={index}>{symbol}</span>
+              ))}
+            </div>
+          </div>
+          <h1 data-no-translate="true" className="company-name mt-6 text-2xl sm:text-4xl font-bold tracking-wide">
+            {loadingTitle}
+          </h1>
+          <p className="mt-2 text-sm sm:text-base text-white/85">
+            Loading your workspace…
+          </p>
         </div>
       </main>
     );
@@ -473,7 +482,7 @@ export function App() {
         }}
         currentUser={currentUser}
         unreadCount={unreadNotificationsCount}
-        onOpenCreateChit={() => setIsCreateChitOpen(true)}
+        onOpenProfile={() => setCurrentTab('profile')}
         isMobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
@@ -485,7 +494,7 @@ export function App() {
           onToggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
           onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
           unreadCount={unreadNotificationsCount}
-          onOpenCreateChit={() => setIsCreateChitOpen(true)}
+          onOpenProfile={() => setCurrentTab('profile')}
           currentUser={currentUser}
           onLogout={handleLogout}
           searchQuery={globalSearch}
@@ -623,35 +632,28 @@ export function App() {
               currentUser={currentUser}
             />
 
-          ) : currentTab === 'settings' ? (
+          ) : currentTab === 'profile' ? (
             <SettingsView
               company={company}
               currentUser={currentUser}
-              allUsers={allUsers}
-              auditLogs={auditLogs}
+              initialTab="profile"
+              onBack={() => setCurrentTab('dashboard')}
+              onLogout={handleLogout}
               onUpdateCompany={(updated) => {
                 storageService.updateCompanyProfile(updated);
                 reloadData();
               }}
-              onAddUser={async (usr, username, password) => {
-                if (!localAuthService.isUsernameAvailable(username)) {
-                  throw new Error(`The username "${username}" is already in use.`);
-                }
-                const newUser = storageService.addUser(usr);
-                try {
-                  await localAuthService.addAccount({
-                    userId: newUser.id,
-                    username,
-                    password,
-                  });
-                  await storageService.flush();
-                  reloadData();
-                } catch (error) {
-                  storageService.removeUser(newUser.id);
-                  localAuthService.removeAccount(newUser.id);
-                  await storageService.flush();
-                  throw error;
-                }
+            />
+          ) : currentTab === 'settings' ? (
+            <SettingsView
+              company={company}
+              currentUser={currentUser}
+              initialTab="language"
+              onBack={() => setCurrentTab('dashboard')}
+              onLogout={handleLogout}
+              onUpdateCompany={(updated) => {
+                storageService.updateCompanyProfile(updated);
+                reloadData();
               }}
             />
           ) : null}

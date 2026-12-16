@@ -589,7 +589,11 @@ const TransactionTable: React.FC<{
               <td className="whitespace-nowrap px-3 py-3">{formatDisplayDate(transaction.transaction_date)}</td>
               <td className="px-3 py-3 font-medium text-neutral-900">{transaction.member_id ? membersById.get(transaction.member_id)?.full_name || transaction.payer_name : transaction.payer_name || '—'}</td>
               <td className="px-3 py-3">{schemesById.get(transaction.chit_id)?.name || 'Unknown chit'}</td>
-              <td className="px-3 py-3 capitalize">{transaction.collector_notes || transaction.transaction_type}</td>
+              <td className="px-3 py-3 capitalize">
+                {transaction.category === 'chit_shuffle'
+                  ? 'Chit Shuffle'
+                  : transaction.collector_notes || transaction.transaction_type}
+              </td>
               <td className={`px-3 py-3 text-right font-semibold ${incoming ? 'text-green-700' : 'text-neutral-400'}`}>{incoming ? `+${formatCurrency(transaction.amount)}` : '—'}</td>
               <td className={`px-3 py-3 text-right font-semibold ${outgoing ? 'text-red-700' : 'text-neutral-400'}`}>{outgoing ? `-${formatCurrency(transaction.amount)}` : '—'}</td>
               {balanceByTransactionId && (

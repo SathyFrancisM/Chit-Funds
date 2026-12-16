@@ -21,6 +21,19 @@
   background: linear-gradient(135deg, #081A36 0%, #173B72 58%, #9A7624 100%);
 }
 
+.startup-app-logo {
+  position: relative;
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 0 0 8px rgba(255, 255, 255, 0.08),
+    0 16px 35px rgba(2, 12, 30, 0.38),
+    0 0 28px rgba(255, 219, 120, 0.32);
+  animation: startup-logo-intro 1.8s cubic-bezier(0.16, 1, 0.3, 1) both,
+    startup-logo-glow 2.4s ease-in-out 1.8s infinite;
+  transform-origin: center;
+  will-change: transform, opacity, filter;
+}
+
 .brand-splash--intro {
   background: linear-gradient(135deg, #081A36 0%, #173B72 58%, #9A7624 100%);
   isolation: isolate;
@@ -359,6 +372,43 @@
   }
 }
 
+@keyframes startup-logo-intro {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) rotate(-8deg);
+    filter: blur(8px);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.12) rotate(2deg);
+    filter: blur(0);
+  }
+  72% {
+    transform: scale(0.96) rotate(-1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+    filter: blur(0);
+  }
+}
+
+@keyframes startup-logo-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 8px rgba(255, 255, 255, 0.08),
+      0 16px 35px rgba(2, 12, 30, 0.38),
+      0 0 24px rgba(255, 219, 120, 0.28);
+  }
+  50% {
+    box-shadow:
+      0 0 0 12px rgba(255, 255, 255, 0.12),
+      0 18px 38px rgba(2, 12, 30, 0.42),
+      0 0 42px rgba(255, 226, 139, 0.58);
+  }
+}
+
 @keyframes brand-gold-sparkle {
   0%,
   100% {
@@ -378,6 +428,7 @@
 
   .brand-splash-content,
   .brand-splash-content img,
+  .startup-app-logo,
   .brand-splash-sparkles span,
   .auth-card,
   .auth-card-sparkles span,

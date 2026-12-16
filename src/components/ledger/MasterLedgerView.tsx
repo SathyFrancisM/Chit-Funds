@@ -205,6 +205,7 @@ export const MasterLedgerView: React.FC<MasterLedgerViewProps> = ({
     let totalCollected = 0;
     let totalCash = 0;
     let totalUpi = 0;
+    let totalOutgoing = 0;
     let totalOutstanding = 0;
     let totalSeatsEnrolled = 0;
 
@@ -213,6 +214,8 @@ export const MasterLedgerView: React.FC<MasterLedgerViewProps> = ({
         totalCollected += transaction.amount;
         if (transaction.payment_method === 'cash') totalCash += transaction.amount;
         else totalUpi += transaction.amount;
+      } else if (transaction.transaction_type === 'payout' || transaction.transaction_type === 'expense') {
+        totalOutgoing += transaction.amount;
       }
     });
     contactLedgers.forEach((cl) => {
@@ -236,6 +239,7 @@ export const MasterLedgerView: React.FC<MasterLedgerViewProps> = ({
       totalCollected,
       totalCash,
       totalUpi,
+      totalOutgoing,
       currentMonthDue: totalOutstanding,
     };
   }, [contactLedgers, selectedSummaryTransactions, selectedChitFilter]);
@@ -1289,13 +1293,17 @@ export const MasterLedgerView: React.FC<MasterLedgerViewProps> = ({
                           )}
                         </td>
                         <td className="px-4 py-3 font-semibold text-neutral-900">
-                          {tx.installment_no ? `Inst #${tx.installment_no}` : 'General'}
+                          {tx.category === 'chit_shuffle'
+                            ? 'Chit Shuffle'
+                            : tx.installment_no
+                              ? `Inst #${tx.installment_no}`
+                              : 'General'}
                         </td>
                         <td className="px-4 py-3">
                           {renderMethodBadge(tx.payment_method, tx.bank_account)}
                         </td>
-                        <td className="px-4 py-3 text-right font-bold text-green-700 whitespace-nowrap">
-                          {formatCurrency(tx.amount)}
+                        <td className={`px-4 py-3 text-right font-bold whitespace-nowrap ${isIncomingLedgerTransaction(tx) ? 'text-green-700' : 'text-red-700'}`}>
+                          {isIncomingLedgerTransaction(tx) ? '+' : '-'}{formatCurrency(tx.amount)}
                         </td>
                         <td className="px-4 py-3 text-center whitespace-nowrap">
                           <div className="flex items-center justify-center space-x-1">

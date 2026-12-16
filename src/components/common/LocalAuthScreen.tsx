@@ -1,14 +1,12 @@
-import React, { FormEvent, useState } from 'react';
+import React, { FormEvent, useEffect, useState } from 'react';
 import {
   AlertCircle,
-  Building2,
   CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
   LockKeyhole,
   LogIn,
-  LogOut,
   Mail,
   RefreshCw,
   UserPlus,
@@ -17,7 +15,6 @@ import {
 import { CompanyProfile, UserProfile } from '../../types';
 import { supabase } from '../../lib/supabase';
 import {
-  completeOwnerCompanySetup,
   resolveSupabaseAuthState,
   SupabaseAuthContext,
 } from '../../services/supabaseauth';
@@ -34,7 +31,7 @@ interface LocalAuthScreenProps {
   onAuthenticated: (context: SupabaseAuthContext) => void;
 }
 
-type AuthMode = 'login' | 'signup' | 'forgot' | 'expired' | 'verify_pending' | 'setup_company';
+type AuthMode = 'login' | 'signup' | 'forgot' | 'expired' | 'verify_pending';
 
 const LAST_AUTH_EMAIL_KEY = 'chitflow_last_auth_email';
 
@@ -113,11 +110,6 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  // New Company Owner Setup fields (used only when an authenticated user has no profile yet)
-  const [companyName, setCompanyName] = useState('');
-  const [registrationNo, setRegistrationNo] = useState('');
-  const [companyPhone, setCompanyPhone] = useState('');
-  const [companyAddress, setCompanyAddress] = useState('');
 
   const [error, setError] = useState(() =>
     initialNotice === 'auth_callback_error'
@@ -128,6 +120,12 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
   );
   const [successMessage, setSuccessMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showBrandSplash, setShowBrandSplash] = useState(true);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShowBrandSplash(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
@@ -358,48 +356,6 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
     }
   };
 
-  const handleCompleteCompanySetup = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setError('');
-    setSuccessMessage('');
-
-    if (companyName.trim().length < 2) {
-      setError(t('Please enter your company name.'));
-      return;
-    }
-    if (companyPhone.trim().length < 7) {
-      setError(t('Please enter a valid company phone number.'));
-      return;
-    }
-    if (companyAddress.trim().length < 3) {
-      setError(t('Please enter your company address.'));
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const context = await completeOwnerCompanySetup({
-        companyName,
-        registrationNo,
-        phone: companyPhone,
-        address: companyAddress,
-        fullName,
-      });
-      await syncManager.sync();
-      onAuthenticated(context);
-    } catch (reason) {
-      const raw = reason instanceof Error ? reason.message : '';
-      setError(mapAuthErrorMessage(raw, t('Unable to complete company setup. Please try again.')));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleSignOutFromSetup = async () => {
-    await supabase.auth.signOut();
-    switchMode('login');
-  };
-
   const displayCompanyName = company.name && company.id !== 'cmp-001' ? company.name : 'Chit-Funds';
 
   const subtitle =
@@ -413,7 +369,39 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       ? t('Verification link expired')
       : mode === 'verify_pending'
       ? t('Verify your email')
-      : t('Complete your account setup');
+      : t('Sign in to your account');
+
+  if (showBrandSplash) {
+    return (
+      <main className="brand-splash brand-splash--intro relative min-h-screen flex flex-col items-center justify-center overflow-hidden px-6 text-center text-white">
+        <div className="brand-splash-sparkles" aria-hidden="true">
+          {['✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧'].map((symbol, index) => (
+            <span key={index}>{symbol}</span>
+          ))}
+        </div>
+        <div className="brand-splash-content flex flex-col items-center">
+          <div className="brand-logo-sparkle">
+            <img
+              src="/sri-karpagam-logo.png"
+              alt={displayCompanyName}
+              className="h-28 w-28 rounded-full object-contain bg-white p-2 shadow-2xl sm:h-36 sm:w-36"
+            />
+            <div className="brand-logo-sparkles" aria-hidden="true">
+              {['✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧', '✦', '✧'].map((symbol, index) => (
+                <span key={index}>{symbol}</span>
+              ))}
+            </div>
+          </div>
+          <h1 className="company-name mt-6 text-2xl sm:text-4xl font-bold tracking-wide">
+            {displayCompanyName}
+          </h1>
+          <p className="mt-2 text-sm sm:text-base text-white/85">
+            ஸ்ரீ கற்பகம் சிறுசேமிப்புத் திட்டம்
+          </p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="brand-splash min-h-screen flex items-center justify-center px-4 py-8 sm:px-6">
@@ -753,85 +741,6 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
           </form>
         )}
 
-        {mode === 'setup_company' && (
-          <form onSubmit={handleCompleteCompanySetup} className="space-y-3.5" noValidate>
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900">
-              {t(
-                'Your account setup is incomplete. If you are joining an existing company as staff, please contact your administrator. Otherwise, register your new company below.'
-              )}
-            </div>
-
-            <label className="block text-sm font-medium text-neutral-700">
-              {t('Company Name')}
-              <input
-                required
-                type="text"
-                placeholder="Enter company name"
-                value={companyName}
-                onChange={(event) => setCompanyName(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </label>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="block text-sm font-medium text-neutral-700">
-                {t('Registration Number')}
-                <input
-                  required
-                  type="text"
-                  placeholder="REG/CF/2026/..."
-                  value={registrationNo}
-                  onChange={(event) => setRegistrationNo(event.target.value)}
-                  className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </label>
-
-              <label className="block text-sm font-medium text-neutral-700">
-                {t('Phone')}
-                <input
-                  required
-                  type="tel"
-                  placeholder="+91 ..."
-                  value={companyPhone}
-                  onChange={(event) => setCompanyPhone(event.target.value)}
-                  className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </label>
-            </div>
-
-            <label className="block text-sm font-medium text-neutral-700">
-              {t('Address')}
-              <input
-                required
-                type="text"
-                placeholder="Company address"
-                value={companyAddress}
-                onChange={(event) => setCompanyAddress(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </label>
-
-            {error && <AuthError message={error} />}
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="theme-button-primary flex w-full items-center justify-center gap-2 rounded-lg px-4 py-3 text-sm font-semibold transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
-            >
-              <Building2 className="h-4 w-4" />
-              {isSubmitting ? t('Setting up company…') : t('Create Company & Continue')}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleSignOutFromSetup}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
-            >
-              <LogOut className="h-4 w-4" />
-              {t('Sign out')}
-            </button>
-          </form>
-        )}
       </section>
     </main>
   );
