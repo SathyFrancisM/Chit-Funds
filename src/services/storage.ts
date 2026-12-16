@@ -976,6 +976,66 @@ class StorageService {
     return target;
   }
 
+  public recordChitShuffle(params: {
+    chit_id: string;
+    amount: number;
+    transaction_date: string;
+    notes?: string;
+    reference_id?: string;
+  }): FinancialTransaction {
+    const amount = Math.round(params.amount);
+    if (!Number.isFinite(params.amount) || amount <= 0) {
+      throw new Error('Shuffled amount must be greater than zero.');
+    }
+
+    const chit = this.getSchemeById(params.chit_id);
+    if (!chit) throw new Error('Target chit scheme not found');
+
+    const company = this.getCompanyProfile();
+    const user = this.getCurrentUser();
+    const transactions = this.getTransactions();
+    const referenceId =
+      params.reference_id ||
+      `CHIT-SHUFFLE-${chit.id}-${params.transaction_date}-${amount}-${Date.now()}`;
+    const existing = transactions.find(
+      (transaction) =>
+        transaction.category === 'chit_shuffle' &&
+        transaction.chit_id === params.chit_id &&
+        transaction.reference_id === referenceId
+    );
+    if (existing) return existing;
+
+    const transactionId = `tx-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    const newTx: FinancialTransaction = {
+      id: transactionId,
+      company_id: company.id,
+      chit_id: params.chit_id,
+      transaction_type: 'payout',
+      category: 'chit_shuffle',
+      payment_method: 'cash',
+      amount,
+      receipt_no: transactionId,
+      reference_id: referenceId,
+      payer_name: 'Chit Shuffle',
+      collector_notes: params.notes ? `Chit Shuffle - ${params.notes}` : 'Chit Shuffle',
+      transaction_date: params.transaction_date,
+      recorded_by: user.full_name,
+      is_reversed: false,
+      created_at: new Date().toISOString(),
+    };
+
+    transactions.unshift(newTx);
+    this.set('transactions', transactions);
+    this.markEntityPending('financial_transaction', newTx.id);
+    this.logAudit(
+      'RECORD_CHIT_SHUFFLE',
+      'financial_transaction',
+      newTx.id,
+      `Recorded Chit Shuffle outgoing transaction of ${company.currency_symbol}${amount} for ${chit.name}`
+    );
+    return newTx;
+  }
+
   public recordCustomEntry(entry: {
     chit_id: string;
     transaction_type: 'payout' | 'expense' | 'adjustment';

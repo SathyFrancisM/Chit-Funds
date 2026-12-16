@@ -787,6 +787,10 @@ export async function pullTransactionsAndMerge(companyId: string): Promise<void>
       chit_id: localChitId,
       member_id: localMemberId,
       transaction_type: row.transaction_type,
+      category:
+        row.reference_id?.startsWith('CHIT-SHUFFLE-') || row.collector_notes?.startsWith('Chit Shuffle')
+          ? 'chit_shuffle'
+          : undefined,
       payment_method: row.payment_method,
       bank_account: row.bank_account ?? undefined,
       amount: Number(row.amount),

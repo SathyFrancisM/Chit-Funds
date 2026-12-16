@@ -135,6 +135,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
   const [shuffleMonthNumber, setShuffleMonthNumber] = useState<number>(1);
   const [shuffleDate, setShuffleDate] = useState<string>('');
   const [shuffleNotes, setShuffleNotes] = useState<string>('');
+  const [shuffleAmount, setShuffleAmount] = useState<string>('');
   const [shuffleSuccessToast, setShuffleSuccessToast] = useState<{
     memberName: string;
     phone: string;
@@ -158,12 +159,14 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       setShuffleMonthNumber(existing.month_number);
       setShuffleDate(existing.shuffled_date);
       setShuffleNotes(existing.notes || '');
+      setShuffleAmount('');
     } else {
       const highestMonth = activeShuffleWinners.reduce((max, w) => Math.max(max, w.month_number), 0);
       const nextMonth = Math.min(chit.duration_months, highestMonth + 1);
       setShuffleMonthNumber(nextMonth || 1);
       setShuffleDate('');
       setShuffleNotes('');
+      setShuffleAmount('');
     }
   };
 
@@ -236,11 +239,23 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       window.alert('Enter the actual shuffle date before recording this selection.');
       return;
     }
+    const parsedAmount = Number(shuffleAmount);
+    if (!shuffleAmount.trim() || !Number.isFinite(parsedAmount)) {
+      window.alert('Please enter a valid shuffled amount.');
+      return;
+    }
+    if (parsedAmount <= 0) {
+      window.alert('Shuffled amount must be greater than zero.');
+      return;
+    }
 
     const member = shuffleModalRow.member;
     const membership = shuffleModalRow.membership;
     const roundNumber = Number(shuffleMonthNumber);
     const existing = shuffleWinnerMap.get(membership.id);
+    if (!window.confirm(`Confirm Chit Shuffle\n\nShuffled Amount: ${formatCurrency(parsedAmount)}\n\nThis amount will be recorded as an outgoing transaction.`)) {
+      return;
+    }
 
     storageService.markContactShuffled({
       chit_id: chit.id,
@@ -255,6 +270,18 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       whatsapp_status: existing?.whatsapp_status || 'pending',
       whatsapp_sent_at: existing?.whatsapp_sent_at,
     });
+    try {
+      storageService.recordChitShuffle({
+        chit_id: chit.id,
+        amount: parsedAmount,
+        transaction_date: shuffleDate,
+        notes: shuffleNotes.trim() || undefined,
+        reference_id: `CHIT-SHUFFLE-${chit.id}-${roundNumber}-${membership.id}`,
+      });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Unable to record the Chit Shuffle. Please try again.');
+      return;
+    }
 
     storageService.addNotification({
       title: 'Chit Shuffling Winner Marked',
@@ -271,6 +298,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
     }
     setShuffleWinners(storageService.getShuffleWinners(chit.id));
     setShuffleModalRow(null);
+    window.alert(`Chit Shuffle recorded successfully. ${formatCurrency(parsedAmount)} recorded as outgoing.`);
 
     const directUrl = buildWhatsAppDirectUrl(member.phone, getWinnerWhatsAppMessage());
     setShuffleSuccessToast({
@@ -288,11 +316,23 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       window.alert('Enter the actual shuffle date before recording this selection.');
       return;
     }
+    const parsedAmount = Number(shuffleAmount);
+    if (!shuffleAmount.trim() || !Number.isFinite(parsedAmount)) {
+      window.alert('Please enter a valid shuffled amount.');
+      return;
+    }
+    if (parsedAmount <= 0) {
+      window.alert('Shuffled amount must be greater than zero.');
+      return;
+    }
 
     const member = shuffleModalRow.member;
     const membership = shuffleModalRow.membership;
     const roundNumber = Number(shuffleMonthNumber);
     const messageText = getWinnerWhatsAppMessage();
+    if (!window.confirm(`Confirm Chit Shuffle\n\nShuffled Amount: ${formatCurrency(parsedAmount)}\n\nThis amount will be recorded as an outgoing transaction.`)) {
+      return;
+    }
 
     // 1. Build direct WhatsApp URL and open immediately
     const directUrl = buildWhatsAppDirectUrl(member.phone, messageText);
@@ -311,6 +351,18 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       notes: shuffleNotes.trim() || undefined,
       whatsapp_status: 'opened',
     });
+    try {
+      storageService.recordChitShuffle({
+        chit_id: chit.id,
+        amount: parsedAmount,
+        transaction_date: shuffleDate,
+        notes: shuffleNotes.trim() || undefined,
+        reference_id: `CHIT-SHUFFLE-${chit.id}-${roundNumber}-${membership.id}`,
+      });
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Unable to record the Chit Shuffle. Please try again.');
+      return;
+    }
 
     // Opening WhatsApp only prepares a draft; it does not confirm delivery.
     storageService.addNotification({
@@ -329,6 +381,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
 
     setShuffleWinners(storageService.getShuffleWinners(chit.id));
     setShuffleModalRow(null);
+    window.alert(`Chit Shuffle recorded successfully. ${formatCurrency(parsedAmount)} recorded as outgoing.`);
 
     setShuffleSuccessToast({
       memberName: member.full_name,
@@ -1724,6 +1777,25 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
                     className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                  Shuffled Amount *
+                </label>
+                <input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={shuffleAmount}
+                  onChange={(event) => setShuffleAmount(event.target.value)}
+                  placeholder="50000"
+                  className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-neutral-500">
+                  This amount will be recorded as an outgoing Chit Shuffle transaction.
+                </p>
               </div>
 
               {/* WhatsApp Message Preview Box */}

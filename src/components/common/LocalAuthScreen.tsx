@@ -69,7 +69,7 @@ function mapAuthErrorMessage(rawMessage: string, fallback: string): string {
     return 'Your verification link has expired. Request a new verification email.';
   }
   if (msg.includes('user already registered') || msg.includes('already exists')) {
-    return 'An account with this email already exists. Please sign in instead.';
+    return 'This email is already registered. Please sign in instead.';
   }
   if (msg.includes('password') && (msg.includes('weak') || msg.includes('least'))) {
     return 'Password must be at least 8 characters long.';
@@ -103,7 +103,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
   const { language, setLanguage, t } = useLanguage();
   const [mode, setMode] = useState<AuthMode>(() => {
     if (initialNotice === 'expired_link') return 'expired';
-    if (initialNotice === 'missing_profile') return 'setup_company';
+    if (initialNotice === 'missing_profile') return 'login';
     return 'login';
   });
 
@@ -122,6 +122,8 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
   const [error, setError] = useState(() =>
     initialNotice === 'auth_callback_error'
       ? 'Your verification link could not be completed. Please sign in or request a new link.'
+      : initialNotice === 'missing_profile'
+      ? 'Your account setup is incomplete. Please contact your administrator.'
       : ''
   );
   const [successMessage, setSuccessMessage] = useState('');
@@ -172,8 +174,8 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
 
       const resolution = await resolveSupabaseAuthState();
       if (resolution.status === 'missing_profile') {
-        setFullName(resolution.fullName || '');
-        setMode('setup_company');
+        await supabase.auth.signOut();
+        setError(t('Your account setup is incomplete. Please contact your administrator.'));
         return;
       }
       if (resolution.status === 'inactive_profile') {
@@ -252,7 +254,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
 
       // Empty identities means an account with this email already exists
       if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        setError(t('An account with this email already exists. Please sign in instead.'));
+        setError(t('This email is already registered. Please sign in instead.'));
         return;
       }
 
@@ -267,7 +269,9 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
           return;
         }
         if (resolution.status === 'missing_profile') {
-          setMode('setup_company');
+          await supabase.auth.signOut();
+          setMode('verify_pending');
+          setSuccessMessage(t('Account created successfully. Please verify your email.'));
           return;
         }
       }
@@ -275,7 +279,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       setPassword('');
       setConfirmPassword('');
       setMode('verify_pending');
-      setSuccessMessage(t('Account created. Please check your email to verify your account.'));
+      setSuccessMessage(t('Account created successfully. Please verify your email.'));
     } catch (reason) {
       const raw = reason instanceof Error ? reason.message : '';
       setError(mapAuthErrorMessage(raw, t('Unable to create your account. Please try again.')));
@@ -361,10 +365,6 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
 
     if (companyName.trim().length < 2) {
       setError(t('Please enter your company name.'));
-      return;
-    }
-    if (registrationNo.trim().length < 2) {
-      setError(t('Please enter a valid registration number.'));
       return;
     }
     if (companyPhone.trim().length < 7) {
@@ -619,6 +619,15 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
             </label>
 
             {error && <AuthError message={error} />}
+            {error === 'This email is already registered. Please sign in instead.' && (
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className="w-full rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
+              >
+                {t('Go to Login')}
+              </button>
+            )}
             {successMessage && <AuthSuccess message={successMessage} />}
 
             <button
@@ -655,7 +664,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
               <AuthSuccess
                 message={
                   successMessage ||
-                  t('Account created. Please check your email to verify your account.')
+                  t('Account created successfully. Please verify your email.')
                 }
               />
             )}

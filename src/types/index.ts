@@ -88,6 +88,7 @@ export interface InstallmentScheduleItem {
 }
 
 export type TransactionType = 'collection' | 'payout' | 'expense' | 'reversal' | 'adjustment';
+export type TransactionCategory = 'chit_shuffle';
 export type PaymentMethod = 'cash' | 'upi' | 'bank_transfer' | 'neft' | 'net_banking';
 export type UpiBankAccount = 'IOB Current' | 'IOB Savings' | 'TMB Savings' | 'ICICI Savings';
 
@@ -106,6 +107,7 @@ export interface FinancialTransaction {
   chit_id: string;
   member_id?: string;
   transaction_type: TransactionType;
+  category?: TransactionCategory;
   payment_method: PaymentMethod;
   bank_account?: UpiBankAccount | string;
   amount: number; // In INR
