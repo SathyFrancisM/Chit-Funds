@@ -356,7 +356,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
     }
   };
 
-  const displayCompanyName = company.name && company.id !== 'cmp-001' ? company.name : 'Chit-Funds';
+  const displayCompanyName = company.name || 'SRI KARPAGAM SMALL SAVINGS';
 
   const subtitle =
     mode === 'login'

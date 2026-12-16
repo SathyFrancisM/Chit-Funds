@@ -20,7 +20,7 @@ root.render(
       <div className="brand-logo-sparkle">
         <img
           src="/sri-karpagam-logo.png"
-          alt="Chit-Funds"
+          alt="SRI KARPAGAM SMALL SAVINGS"
           className="startup-app-logo h-28 w-28 rounded-full object-contain bg-white p-2 shadow-2xl sm:h-36 sm:w-36"
         />
         <div className="brand-logo-sparkles" aria-hidden="true">
@@ -30,10 +30,10 @@ root.render(
         </div>
       </div>
       <h1 className="company-name mt-6 text-2xl sm:text-4xl font-bold tracking-wide">
-        Chit-Funds
+        SRI KARPAGAM SMALL SAVINGS
       </h1>
       <p className="mt-2 text-sm sm:text-base text-white/85">
-        Loading your workspace…
+        ஸ்ரீ கற்பகம் சிறுசேமிப்புத் திட்டம்
       </p>
     </div>
   </main>

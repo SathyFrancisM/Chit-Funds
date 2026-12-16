@@ -390,7 +390,7 @@ export function App() {
   }, [activeLedgerTarget, schemes, members, memberships]);
 
   if (authStatus === 'checking') {
-    const loadingTitle = company.name && company.id !== 'cmp-001' ? company.name : 'Chit-Funds';
+    const loadingTitle = company.name || 'SRI KARPAGAM SMALL SAVINGS';
     return (
       <main className="brand-splash brand-splash--intro relative min-h-screen flex flex-col items-center justify-center overflow-hidden px-6 text-center text-white">
         <div className="brand-splash-sparkles" aria-hidden="true">
