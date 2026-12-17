@@ -76,7 +76,31 @@ export async function resolveSupabaseAuthState(): Promise<SupabaseAuthResolution
     throw new Error('Unable to load your account profile. Please try again.');
   }
 
-  if (!profile) {
+  let resolvedProfile = profile;
+
+  if (!resolvedProfile || !resolvedProfile.is_active) {
+    const fullName = String(authUser.user_metadata?.full_name || '').trim();
+    const { error: repairError } = await supabase.rpc('ensure_supabase_account_profile', {
+      p_full_name: fullName || (authUser.email || '').split('@')[0].replace(/[._-]+/g, ' ').trim() || 'User',
+    });
+
+    if (repairError) {
+      throw new Error(repairError.message || 'Unable to repair your account profile.');
+    }
+
+    const { data: repairedProfile, error: repairedProfileError } = await supabase
+      .from('user_profiles')
+      .select('*')
+      .eq('id', authUser.id)
+      .maybeSingle();
+
+    if (repairedProfileError) {
+      throw new Error('Unable to load your repaired account profile.');
+    }
+    resolvedProfile = repairedProfile;
+  }
+
+  if (!resolvedProfile) {
     return {
       status: 'missing_profile',
       email: authUser.email || '',
@@ -84,14 +108,14 @@ export async function resolveSupabaseAuthState(): Promise<SupabaseAuthResolution
     };
   }
 
-  if (!profile.is_active) {
+  if (!resolvedProfile.is_active) {
     return { status: 'inactive_profile' };
   }
 
   const { data: company, error: companyError } = await supabase
     .from('company_profiles')
     .select('*')
-    .eq('id', profile.company_id)
+    .eq('id', resolvedProfile.company_id)
     .maybeSingle();
 
   if (companyError || !company) {
@@ -99,7 +123,7 @@ export async function resolveSupabaseAuthState(): Promise<SupabaseAuthResolution
   }
 
   const mappedCompany = mapCompanyProfile(company);
-  const mappedUser = mapUserProfile(profile);
+  const mappedUser = mapUserProfile(resolvedProfile);
   if (isPlaceholderUserName(mappedUser.full_name, mappedCompany.name)) {
     const metadataName = String(authUser.user_metadata?.full_name || '').trim();
     mappedUser.full_name =
@@ -148,13 +172,18 @@ export async function completeOwnerCompanySetup(params: {
 }
 
 export async function createDefaultOwnerCompanyProfile(fullName: string): Promise<SupabaseAuthContext> {
-  return completeOwnerCompanySetup({
-    companyName: 'SRI KARPAGAM SMALL SAVINGS',
-    registrationNo: `REG/AUTO/${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
-    phone: 'Not provided',
-    address: 'Not provided',
-    fullName,
+  const { data, error } = await supabase.rpc('ensure_supabase_account_profile', {
+    p_full_name: fullName,
   });
+
+  if (error || !data || !data.user || !data.company) {
+    throw new Error(error?.message || 'Unable to create or repair your account profile.');
+  }
+
+  return {
+    user: mapUserProfile(data.user as Record<string, unknown>),
+    company: mapCompanyProfile(data.company as Record<string, unknown>),
+  };
 }
 
 export async function getSupabaseAuthContext(): Promise<SupabaseAuthContext> {

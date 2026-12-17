@@ -68,7 +68,7 @@ function mapAuthErrorMessage(rawMessage: string, fallback: string): string {
     return 'Your verification link has expired. Request a new verification email.';
   }
   if (msg.includes('user already registered') || msg.includes('already exists')) {
-    return 'This email is already registered. Please sign in instead.';
+    return 'This email is already registered. Please use Sign in.';
   }
   if (msg.includes('password') && (msg.includes('weak') || msg.includes('least'))) {
     return 'Password must be at least 8 characters long.';
@@ -258,16 +258,15 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       });
 
       if (signUpError) {
-        setError(mapAuthErrorMessage(signUpError.message, t('Unable to create your account. Please try again.')));
-        return;
-      }
-
-      // Empty identities means an account with this email already exists
-      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        setMode('login');
-        setPassword('');
-        setConfirmPassword('');
-        setSuccessMessage(t('This email is already registered. Please sign in.'));
+        const raw = signUpError.message.toLocaleLowerCase();
+        if (raw.includes('user already registered') || raw.includes('already exists')) {
+          setMode('login');
+          setPassword('');
+          setConfirmPassword('');
+          setSuccessMessage(t('This email is already registered. Please sign in.'));
+        } else {
+          setError(mapAuthErrorMessage(signUpError.message, t('Unable to create your account. Please try again.')));
+        }
         return;
       }
 
@@ -609,15 +608,6 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
             </label>
 
             {error && <AuthError message={error} />}
-            {error === 'This email is already registered. Please sign in instead.' && (
-              <button
-                type="button"
-                onClick={() => switchMode('login')}
-                className="w-full rounded-lg border border-neutral-300 px-4 py-2.5 text-sm font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
-              >
-                {t('Go to Login')}
-              </button>
-            )}
             {successMessage && <AuthSuccess message={successMessage} />}
 
             <button
