@@ -619,7 +619,10 @@ export const ChitMemberStatusSections: React.FC<ChitMemberStatusSectionsProps> =
   ];
 
   return (
-    <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xs">
+    <section
+      data-mobile-scroll="true"
+      className="max-h-[calc(100dvh-5rem)] overflow-y-auto md:max-h-none md:overflow-visible rounded-xl border border-neutral-200 bg-white shadow-xs touch-pan-y overscroll-contain"
+    >
       <header className="border-b border-neutral-200 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>

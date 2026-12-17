@@ -4,6 +4,26 @@
 @layer base {
   * {
     border-color: var(--border-subtle);
+    box-sizing: border-box;
+  }
+
+  html {
+    width: 100%;
+    min-height: 100%;
+    overflow-x: hidden;
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body,
+  #root {
+    width: 100%;
+    min-height: 100%;
+  }
+
+  body {
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
   }
 
   body {
@@ -443,6 +463,29 @@
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
+}
+
+@media (max-width: 767px) {
+  html,
+  body,
+  #root,
+  .app-shell,
+  main {
+    touch-action: pan-y;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  [data-mobile-scroll="true"],
+  .overflow-y-auto,
+  .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+  }
 }
 
 /* Print styles for receipts and ledgers */

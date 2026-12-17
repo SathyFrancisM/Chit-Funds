@@ -20,6 +20,7 @@ import {
 } from '../types';
 import { formatPaymentMethod, generateInstallmentSchedule, normalizePhoneNumber } from '../utils/financial';
 import { assertChitConfiguration, MAX_CHIT_MEMBERS } from '../utils/chitRules';
+import { BRAND_NAME } from '../utils/brand';
 import { COLLECTIONS, LocalCollection, LocalSnapshot, localDatabase } from './localDatabase';
 
 
@@ -28,7 +29,7 @@ const STORAGE_KEY_PREFIX = 'chitflow_v2_';
 // Initial Company Profile (Company settings for administration)
 export const DEFAULT_COMPANY: CompanyProfile = {
   id: 'cmp-001',
-  name: 'SRI KARPAGAM SMALL SAVINGS',
+  name: BRAND_NAME,
   registration_no: 'REG/CF/2026/001',
   phone: '+91 98480 12345',
   email: 'admin@chitflow.internal',

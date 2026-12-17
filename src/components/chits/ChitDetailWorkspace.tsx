@@ -154,19 +154,21 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
 
   const handleOpenShuffleModal = (row: (typeof memberRowData)[0]) => {
     const existing = shuffleWinnerMap.get(row.membership.id);
+    const calculatedShuffledAmount =
+      chit.monthly_installment_amount * chit.total_seats;
     setShuffleModalRow(row);
     if (existing) {
       setShuffleMonthNumber(existing.month_number);
       setShuffleDate(existing.shuffled_date);
       setShuffleNotes(existing.notes || '');
-      setShuffleAmount('');
+      setShuffleAmount(String(existing.prize_amount ?? calculatedShuffledAmount));
     } else {
       const highestMonth = activeShuffleWinners.reduce((max, w) => Math.max(max, w.month_number), 0);
       const nextMonth = Math.min(chit.duration_months, highestMonth + 1);
       setShuffleMonthNumber(nextMonth || 1);
       setShuffleDate('');
       setShuffleNotes('');
-      setShuffleAmount('');
+      setShuffleAmount(String(calculatedShuffledAmount));
     }
   };
 
@@ -692,7 +694,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       {activeTab === 'overview' && (
         <div className="space-y-6">
           {/* Key Metrics Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="bg-white border border-neutral-200 rounded-xl p-5 shadow-xs">
               <span className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wider block">
                 Total Chit Pool
@@ -728,6 +730,18 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
               </span>
               <span className="text-[11px] text-neutral-500 mt-1 block">
                 Month #{selectedInstallmentNo}, including carried balance
+              </span>
+            </div>
+
+            <div className="bg-white border border-neutral-200 rounded-xl p-5 shadow-xs">
+              <span className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wider block">
+                Chit Shuffle Outgoing
+              </span>
+              <span className="text-2xl font-bold text-red-700 mt-1 block">
+                {formatCurrency(metrics.payouts_disbursed)}
+              </span>
+              <span className="text-[11px] text-neutral-500 mt-1 block">
+                Calculated from this chit&apos;s shuffle payouts
               </span>
             </div>
 
@@ -1794,7 +1808,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
                   className="w-full text-xs bg-white border border-neutral-300 rounded-lg px-3 py-2 text-[#111111] focus:ring-1 focus:ring-neutral-900 focus:outline-none"
                 />
                 <p className="mt-1 text-[11px] text-neutral-500">
-                  This amount will be recorded as an outgoing Chit Shuffle transaction.
+                  Pre-calculated from this chit&apos;s monthly installment × total seats. You can adjust it for the actual auction payout.
                 </p>
               </div>
 

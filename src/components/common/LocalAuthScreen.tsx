@@ -13,6 +13,7 @@ import {
   UserRound,
 } from 'lucide-react';
 import { CompanyProfile, UserProfile } from '../../types';
+import { BRAND_NAME, BRAND_NAME_TAMIL } from '../../utils/brand';
 import { supabase } from '../../lib/supabase';
 import {
   resolveSupabaseAuthState,
@@ -356,7 +357,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
     }
   };
 
-  const displayCompanyName = company.name || 'SRI KARPAGAM SMALL SAVINGS';
+  const displayCompanyName = BRAND_NAME;
 
   const subtitle =
     mode === 'login'
@@ -396,7 +397,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
             {displayCompanyName}
           </h1>
           <p className="mt-2 text-sm sm:text-base text-white/85">
-            ஸ்ரீ கற்பகம் சிறுசேமிப்புத் திட்டம்
+            {BRAND_NAME_TAMIL}
           </p>
         </div>
       </main>

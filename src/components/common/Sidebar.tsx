@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { CompanyProfile, UserProfile } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
+import { BRAND_NAME, BRAND_NAME_TAMIL } from '../../utils/brand';
 
 interface SidebarProps {
   company: CompanyProfile;
@@ -67,15 +68,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex items-center gap-2.5">
             <img
               src="/sri-karpagam-logo.png"
-              alt={company.name}
+              alt={BRAND_NAME}
               className="h-12 w-9 shrink-0 object-contain"
             />
             <div className="min-w-0">
               <span data-no-translate="true" className="brand-name company-name block text-[11px] font-bold leading-tight tracking-wide truncate">
-                {company.name}
+                {BRAND_NAME}
               </span>
               <span className="brand-tamil block text-[9px] leading-tight">
-                ஸ்ரீ கற்பகம் சிறுசேமிப்புத் திட்டம்
+                {BRAND_NAME_TAMIL}
               </span>
             </div>
           </div>

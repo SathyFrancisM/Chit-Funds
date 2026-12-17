@@ -27,6 +27,7 @@ import {
 } from '../../types';
 import { formatCurrency, formatOrdinalDay } from '../../utils/financial';
 import { useLanguage } from '../../context/LanguageContext';
+import { BRAND_NAME } from '../../utils/brand';
 import { appendTamilMessageFooter, openWhatsAppDirect } from '../../utils/whatsappTemplates';
 import { formatDisplayDate } from '../../utils/date';
 
@@ -162,7 +163,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-neutral-500 mt-1">
-              <span data-no-translate="true" className="font-medium text-neutral-700">{company.name}</span> • {formatDisplayDate(new Date())}
+              <span data-no-translate="true" className="font-medium text-neutral-700">{BRAND_NAME}</span> • {formatDisplayDate(new Date())}
             </p>
           </div>
 

@@ -10,6 +10,7 @@ import {
 import { CompanyProfile, UserProfile } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { storageService } from '../../services/storage';
+import { BRAND_NAME } from '../../utils/brand';
 
 interface SettingsViewProps {
   company: CompanyProfile;
@@ -125,8 +126,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
           <div className="mt-5 rounded-lg border border-neutral-200 p-4 text-sm">
-            <span className="text-neutral-500">Business</span>
-            <p data-no-translate="true" className="mt-1 font-semibold text-neutral-950">{company.name}</p>
+            <span className="text-neutral-500">Brand Name</span>
+            <p data-no-translate="true" className="mt-1 font-semibold text-neutral-950">{BRAND_NAME}</p>
           </div>
           <button type="button" onClick={onLogout} className="mt-5 flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 px-4 py-2.5 text-sm font-semibold text-red-700">
             <LogOut className="h-4 w-4" /> {t('Log out')}
@@ -148,7 +149,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="rounded-xl border border-neutral-200 bg-white p-5 sm:p-6">
           <h2 className="text-base font-bold">{t('Business Information')}</h2>
           <form onSubmit={saveBusiness} className="mt-4 grid gap-4 sm:grid-cols-2">
-            <label className="text-xs font-semibold">Business Name<input required value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
+            <label className="text-xs font-semibold">Brand Name<input required value={name} onChange={(e) => setName(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
             <label className="text-xs font-semibold">Registration Number<input required value={regNo} onChange={(e) => setRegNo(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
             <label className="text-xs font-semibold">Phone<input required value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>
             <label className="text-xs font-semibold">Email<input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm" /></label>

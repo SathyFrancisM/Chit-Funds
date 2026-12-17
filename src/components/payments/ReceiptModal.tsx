@@ -15,6 +15,7 @@ import {
   appendTamilMessageFooter,
   buildPaymentBalanceMessage,
 } from '../../utils/whatsappTemplates';
+import { BRAND_NAME, BRAND_NAME_TAMIL } from '../../utils/brand';
 
 interface ReceiptModalProps {
   transaction: FinancialTransaction | null;
@@ -69,7 +70,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     const formattedAmount = formatCurrency(transaction.amount);
     const date = formatDisplayDate(transaction.transaction_date);
     const mode = paymentModeLabel;
-    const companyName = company.name || (language === 'ta' ? 'சீட்டு நிதி நிறுவனம்' : 'Chit Fund Office');
+    const companyName = BRAND_NAME;
 
     const balanceMessage = buildPaymentBalanceMessage({
       amountPaid: totalPaidForInstallment,
@@ -115,7 +116,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     const subscriberName = member?.full_name || transaction.payer_name || 'Subscriber';
     const chitName = scheme?.name || 'Chit Scheme';
     downloadPaymentReceiptPdf({
-      businessName: company.name,
+      businessName: BRAND_NAME,
       subscriberName,
       chitName,
       amountReceived: transaction.is_reversed ? 0 : transaction.amount,
@@ -132,28 +133,28 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-neutral-900/60 backdrop-blur-xs">
-      <div className="relative w-full max-w-lg bg-white rounded-xl border border-neutral-200 shadow-2xl overflow-hidden">
+      <div className="relative w-full max-w-lg max-h-[92dvh] bg-white rounded-xl border border-neutral-200 shadow-2xl overflow-hidden flex flex-col">
         {/* Actions Bar */}
-        <div className="px-6 py-3 border-b border-neutral-200 flex items-center justify-between bg-neutral-50/50 no-print">
+        <div className="px-3 sm:px-6 py-3 border-b border-neutral-200 flex flex-wrap gap-2 items-center justify-between bg-neutral-50/50 no-print">
           <span className="text-xs font-bold text-[#111111] uppercase tracking-wider">
             {language === 'ta' ? 'பணம் செலுத்தியதற்கான உறுதி ரசீது' : 'Payment Confirmation'}
           </span>
-          <div className="flex items-center space-x-2">
+          <div className="flex items-center gap-1.5 sm:space-x-2">
             <button
               onClick={sendWhatsAppReceipt}
-              className="px-3 py-1.5 text-xs font-bold bg-[#25D366] hover:bg-[#1EBE5D] text-white rounded-lg flex items-center space-x-1.5 transition-colors shadow-xs cursor-pointer"
+              className="px-2 sm:px-3 py-1.5 text-[10px] sm:text-xs font-bold bg-[#25D366] hover:bg-[#1EBE5D] text-white rounded-lg flex items-center space-x-1 transition-colors shadow-xs cursor-pointer"
               title="Share receipt via WhatsApp"
             >
               <MessageCircle className="w-3.5 h-3.5" />
-              <span>{language === 'ta' ? 'வாட்ஸ்அப்பில் பகிர்க' : 'Share WhatsApp'}</span>
+              <span className="hidden sm:inline">{language === 'ta' ? 'வாட்ஸ்அப்பில் பகிர்க' : 'Share WhatsApp'}</span>
             </button>
             <button
               onClick={handleDownloadPdf}
-              className="px-3 py-1.5 text-xs font-semibold bg-[#111111] hover:bg-[#262626] text-white rounded-lg flex items-center space-x-1.5 transition-colors shadow-xs cursor-pointer"
+              className="px-2 sm:px-3 py-1.5 text-[10px] sm:text-xs font-semibold bg-[#111111] hover:bg-[#262626] text-white rounded-lg flex items-center space-x-1 transition-colors shadow-xs cursor-pointer"
               title="Download payment receipt as PDF"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>{language === 'ta' ? 'செய்தியை அச்சிடு' : 'Print Message'}</span>
+              <span className="hidden sm:inline">{language === 'ta' ? 'செய்தியை அச்சிடு' : 'Print Message'}</span>
             </button>
             <button
               onClick={onClose}
@@ -165,14 +166,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         </div>
 
         {/* Printable Formal Receipt Document */}
-        <div className="p-8 space-y-6 text-[#111111]">
+        <div className="p-4 sm:p-8 space-y-6 text-[#111111] overflow-y-auto flex-1">
           {/* Company Masthead */}
           <div className="text-center pb-5 border-b-2 border-neutral-900">
             <h1 className="text-lg font-black tracking-tight uppercase text-[#111111]">
-              {company.name}
+              {BRAND_NAME}
             </h1>
             <p className="text-xs font-semibold text-neutral-700">
-              ஸ்ரீ கற்பகம் சிறுசேமிப்புத் திட்டம்
+              {BRAND_NAME_TAMIL}
             </p>
             <p className="text-[11px] text-neutral-600 mt-0.5">
               {language === 'ta' ? 'பதிவு எண்' : 'Reg No'}: {company.registration_no} • {language === 'ta' ? 'தொலைபேசி' : 'Phone'}: {company.phone}
