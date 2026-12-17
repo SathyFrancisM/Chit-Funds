@@ -163,7 +163,14 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       });
 
       if (authError) {
-        setError(mapAuthErrorMessage(authError.message, t('Email or password is incorrect.')));
+        const raw = authError.message.toLocaleLowerCase();
+        if (raw.includes('invalid login credentials') || raw.includes('invalid_credentials')) {
+          setError(t('Email or password is incorrect.'));
+        } else if (raw.includes('email not confirmed')) {
+          setError(t('Please verify your email before signing in.'));
+        } else {
+          setError(t('Unable to sign in. Please check your email and password.'));
+        }
         return;
       }
 
@@ -257,7 +264,10 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
 
       // Empty identities means an account with this email already exists
       if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        setError(t('This email is already registered. Please sign in instead.'));
+        setMode('login');
+        setPassword('');
+        setConfirmPassword('');
+        setSuccessMessage(t('This email is already registered. Please sign in.'));
         return;
       }
 
