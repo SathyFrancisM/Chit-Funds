@@ -158,7 +158,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }, [transactions]);
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
+    <div className="space-y-6 max-w-7xl mx-auto min-w-0" data-mobile-scroll="true">
       {/* 1. Welcome & Daily Curated Quote Header */}
       <div className="bg-white border border-neutral-200 rounded-xl p-5 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -483,17 +483,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             No payments recorded yet. Financial transactions appear here only when explicitly collected.
           </div>
         ) : (
-          <div className="max-h-[65vh] overflow-auto overscroll-contain">
-            <table className="w-full text-left text-xs">
+          <div
+            className="overflow-visible md:max-h-[65vh] md:overflow-y-auto overscroll-contain md:touch-pan-y"
+            data-mobile-scroll="true"
+          >
+            <table className="w-full table-fixed md:table-auto text-left text-xs">
               <thead className="sticky top-0 z-10 bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-semibold uppercase tracking-wider text-[11px]">
                 <tr>
-                  <th className="px-4 py-3">Chit</th>
-                  <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Subscriber</th>
-                  <th className="px-4 py-3">Chit Scheme</th>
-                  <th className="px-4 py-3">Method</th>
-                  <th className="px-4 py-3 text-right">Amount</th>
-                  <th className="px-4 py-3 text-center">Payment details</th>
+                  <th className="px-2 sm:px-4 py-3">Chit</th>
+                  <th className="px-2 sm:px-4 py-3">Date</th>
+                  <th className="hidden sm:table-cell px-4 py-3">Subscriber</th>
+                  <th className="hidden lg:table-cell px-4 py-3">Chit Scheme</th>
+                  <th className="hidden md:table-cell px-4 py-3">Method</th>
+                  <th className="px-2 sm:px-4 py-3 text-right">Amount</th>
+                  <th className="px-2 sm:px-4 py-3 text-center">Details</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 text-neutral-800">
@@ -507,7 +510,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       key={tx.id}
                       className={`hover:bg-neutral-50/80 transition-colors ${tx.is_reversed ? 'bg-neutral-100/50 opacity-60' : ''}`}
                     >
-                      <td className="px-4 py-3 font-mono font-medium text-neutral-900">
+                      <td className="px-2 sm:px-4 py-3 font-mono font-medium text-neutral-900">
                         {schemes.find((scheme) => scheme.id === tx.chit_id)?.name || 'Unknown chit'}
                         {tx.is_reversed && (
                           <span className="ml-1.5 px-1.5 py-0.2 rounded text-[9px] bg-neutral-200 text-neutral-800 font-bold uppercase">
@@ -515,16 +518,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-neutral-600">
+                      <td className="px-2 sm:px-4 py-3 text-neutral-600">
                         {formatDisplayDate(tx.transaction_date)}
                       </td>
-                      <td className="px-4 py-3 font-medium text-[#111111]">
+                      <td className="hidden sm:table-cell px-4 py-3 font-medium text-[#111111]">
                         {member?.full_name || tx.payer_name || 'Subscriber'}
                       </td>
-                      <td className="px-4 py-3 text-neutral-600">
+                      <td className="hidden lg:table-cell px-4 py-3 text-neutral-600">
                         {chit?.scheme_code || 'Chit'}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="hidden md:table-cell px-4 py-3">
                         <span className={`inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
                           isCash ? 'bg-neutral-200 text-neutral-800' : 'bg-neutral-900 text-white'
                         }`}>
@@ -532,10 +535,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span>{translatePaymentMethod(tx.payment_method)}</span>
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-right font-semibold text-green-700">
+                      <td className="px-2 sm:px-4 py-3 text-right font-semibold text-green-700">
                         {formatCurrency(tx.amount)}
                       </td>
-                      <td className="px-4 py-3 text-center">
+                      <td className="px-2 sm:px-4 py-3 text-center">
                         <button
                           onClick={() => onViewReceipt(tx)}
                           className="px-2 py-1 rounded hover:bg-neutral-200 text-neutral-700 hover:text-[#111111] transition-colors"
