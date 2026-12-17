@@ -488,7 +488,7 @@ export function App() {
       />
 
       {/* Main Content Area */}
-      <div className="min-w-0 lg:pl-64 flex flex-col flex-1">
+      <div className="app-layout min-w-0 lg:pl-64 flex flex-col flex-1">
         {/* Global Header */}
         <Header
           onToggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}

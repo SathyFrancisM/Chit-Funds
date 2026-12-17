@@ -477,28 +477,36 @@
   }
 
   html,
-  body {
-    height: auto;
-    min-height: 100%;
-    overflow-y: auto;
-  }
-
   body,
   #root {
-    position: relative;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
+    height: 100%;
+    min-height: 100%;
+    overflow: hidden;
   }
 
-  .app-shell,
-  .app-content {
-    position: relative;
-    height: auto;
+  .app-shell {
+    position: fixed;
+    inset: 0;
+    height: 100dvh;
     min-height: 100dvh;
-    width: 100%;
-    max-width: 100%;
-    overflow-y: visible !important;
+    overflow: hidden;
+  }
+
+  .app-layout {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .app-content {
+    height: calc(100dvh - 4rem);
+    min-height: 0;
+    flex: 1 1 auto;
     overflow-x: hidden;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y pinch-zoom;
   }
 
   input,
@@ -511,7 +519,6 @@
   .overflow-y-auto,
   .overflow-x-auto {
     -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
   }
 }
 

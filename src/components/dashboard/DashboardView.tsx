@@ -30,7 +30,6 @@ import { useLanguage } from '../../context/LanguageContext';
 import { BRAND_NAME } from '../../utils/brand';
 import { appendTamilMessageFooter, openWhatsAppDirect } from '../../utils/whatsappTemplates';
 import { formatDisplayDate } from '../../utils/date';
-import { getUserDisplayName } from '../../utils/user';
 
 interface DashboardViewProps {
   company: CompanyProfile;
@@ -147,11 +146,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return new Map(schemes.map((s) => [s.id, s]));
   }, [schemes]);
 
-  const userDisplayName = getUserDisplayName(
-    currentUser.full_name,
-    currentUser.email,
-    company.name,
-  );
+  const userDisplayName = String(currentUser.full_name || '').trim() || 'User';
 
   const recentTransactions = useMemo(() => {
     return [...transactions].slice(0, 6);
