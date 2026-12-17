@@ -980,9 +980,9 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
               </div>
             )}
 
-          <div className="w-full min-w-0 overflow-x-auto overscroll-x-contain touch-pan-x scroll-smooth">
+          <div className="w-full min-w-0 max-h-[65vh] overflow-auto overscroll-contain touch-pan-x scroll-smooth">
             <table className="w-full min-w-[1500px] text-left text-xs">
-              <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-semibold uppercase tracking-wider text-[11px]">
+              <thead className="sticky top-0 z-10 bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-semibold uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="px-4 py-3">Seat #</th>
                   <th className="px-4 py-3">Subscriber</th>

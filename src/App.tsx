@@ -176,8 +176,8 @@ export function App() {
               return;
             }
             if (resolution.status === 'missing_profile') {
-              setAuthNotice('missing_profile');
-              setAuthStatus('unauthenticated');
+              setAuthError('We could not restore your account profile. Please sign in again.');
+              setAuthStatus('error');
               return;
             }
             if (resolution.status === 'inactive_profile' || resolution.status === 'missing_company') {

@@ -85,6 +85,29 @@ export async function resolveSupabaseAuthState(): Promise<SupabaseAuthResolution
     });
 
     if (repairError) {
+      const message = repairError.message.toLocaleLowerCase();
+      if (message.includes('could not find') || message.includes('function')) {
+        try {
+          const fallback = await completeOwnerCompanySetup({
+            companyName: 'SRI KARPAGAM SMALL SAVINGS',
+            registrationNo: `REG/AUTO/${Date.now().toString(36).toUpperCase()}`,
+            phone: 'Not provided',
+            address: 'Not provided',
+            fullName: fullName || 'User',
+          });
+          return {
+            status: 'authenticated',
+            user: fallback.user,
+            company: fallback.company,
+          };
+        } catch (fallbackError) {
+          throw new Error(
+            fallbackError instanceof Error
+              ? fallbackError.message
+              : 'Unable to repair your account profile.'
+          );
+        }
+      }
       throw new Error(repairError.message || 'Unable to repair your account profile.');
     }
 
@@ -175,6 +198,16 @@ export async function createDefaultOwnerCompanyProfile(fullName: string): Promis
   const { data, error } = await supabase.rpc('ensure_supabase_account_profile', {
     p_full_name: fullName,
   });
+
+  if (error && (error.message.toLowerCase().includes('could not find') || error.message.toLowerCase().includes('function'))) {
+    return completeOwnerCompanySetup({
+      companyName: 'SRI KARPAGAM SMALL SAVINGS',
+      registrationNo: `REG/AUTO/${Date.now().toString(36).toUpperCase()}`,
+      phone: 'Not provided',
+      address: 'Not provided',
+      fullName,
+    });
+  }
 
   if (error || !data || !data.user || !data.company) {
     throw new Error(error?.message || 'Unable to create or repair your account profile.');

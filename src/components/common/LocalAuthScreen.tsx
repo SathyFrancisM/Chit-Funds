@@ -270,15 +270,28 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
         return;
       }
 
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        setMode('login');
+        setPassword('');
+        setConfirmPassword('');
+        setSuccessMessage(t('This email is already registered. Please sign in.'));
+        return;
+      }
+
       if (data.session) {
         await createDefaultOwnerCompanyProfile(trimmedName);
         await supabase.auth.signOut();
+        setPassword('');
+        setConfirmPassword('');
+        setMode('login');
+        setSuccessMessage(t('Account created successfully. Please sign in.'));
+        return;
       }
 
       setPassword('');
       setConfirmPassword('');
       setMode('login');
-      setSuccessMessage(t('Account created successfully. Please sign in.'));
+      setSuccessMessage(t('Account created successfully. Please verify your email, then sign in.'));
     } catch (reason) {
       const raw = reason instanceof Error ? reason.message : '';
       setError(mapAuthErrorMessage(raw, t('Unable to create your account. Please try again.')));
