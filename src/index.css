@@ -473,40 +473,36 @@
   body,
   #root,
   .app-shell {
-    touch-action: pan-y pinch-zoom;
+    touch-action: pan-x pan-y pinch-zoom;
   }
 
   html,
-  body,
-  #root {
-    height: 100%;
+  body {
+    height: auto;
     min-height: 100%;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
 
-  .app-shell {
-    position: fixed;
-    inset: 0;
-    height: 100dvh;
+  body,
+  #root,
+  .app-shell,
+  .app-layout,
+  .app-content {
+    position: relative;
+  }
+
+  #root,
+  .app-shell,
+  .app-layout,
+  .app-content {
+    height: auto;
     min-height: 100dvh;
-    overflow: hidden;
-  }
-
-  .app-layout {
-    height: 100dvh;
-    min-height: 0;
-    overflow: hidden;
   }
 
   .app-content {
-    height: calc(100dvh - 4rem);
-    min-height: 0;
     flex: 1 1 auto;
-    overflow-x: hidden;
-    overflow-y: auto !important;
-    overscroll-behavior-y: contain;
-    -webkit-overflow-scrolling: touch;
-    touch-action: pan-y pinch-zoom;
+    overflow: visible;
   }
 
   input,
