@@ -30,6 +30,7 @@ import { useLanguage } from '../../context/LanguageContext';
 import { BRAND_NAME } from '../../utils/brand';
 import { appendTamilMessageFooter, openWhatsAppDirect } from '../../utils/whatsappTemplates';
 import { formatDisplayDate } from '../../utils/date';
+import { getUserDisplayName } from '../../utils/user';
 
 interface DashboardViewProps {
   company: CompanyProfile;
@@ -146,6 +147,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return new Map(schemes.map((s) => [s.id, s]));
   }, [schemes]);
 
+  const userDisplayName = getUserDisplayName(
+    currentUser.full_name,
+    currentUser.email,
+    company.name,
+  );
+
   const recentTransactions = useMemo(() => {
     return [...transactions].slice(0, 6);
   }, [transactions]);
@@ -159,7 +166,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center space-x-2">
               <span className="w-2 h-2 rounded-full bg-[#111111]" />
               <h1 className="text-xl sm:text-2xl font-bold text-[#111111] tracking-tight">
-                {language === 'ta' ? `வணக்கம், ${currentUser.full_name.split(' ')[0]}` : `Welcome back, ${currentUser.full_name.split(' ')[0]}`}
+                {language === 'ta' ? `வணக்கம், ${userDisplayName.split(/\s+/)[0]}` : `Welcome back, ${userDisplayName.split(/\s+/)[0]}`}
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-neutral-500 mt-1">
@@ -476,9 +483,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             No payments recorded yet. Financial transactions appear here only when explicitly collected.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="max-h-[65vh] overflow-auto overscroll-contain">
             <table className="w-full text-left text-xs">
-              <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-semibold uppercase tracking-wider text-[11px]">
+              <thead className="sticky top-0 z-10 bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-semibold uppercase tracking-wider text-[11px]">
                 <tr>
                   <th className="px-4 py-3">Chit</th>
                   <th className="px-4 py-3">Date</th>

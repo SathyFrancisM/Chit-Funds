@@ -504,7 +504,7 @@ export function App() {
         />
 
         {/* Workspace Central View Area */}
-        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+        <main className="app-content min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           <Suspense fallback={<div className="rounded-xl border border-neutral-200 bg-white p-6 text-sm text-neutral-500">Loading workspace…</div>}>
           {/* If a Chit Workspace is currently active */}
           {activeChitInstance ? (

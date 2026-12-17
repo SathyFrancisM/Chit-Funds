@@ -41,6 +41,16 @@ function mapCompanyProfile(company: Record<string, unknown>): CompanyProfile {
   };
 }
 
+function isPlaceholderUserName(fullName: string, companyName: string): boolean {
+  const normalizedName = fullName.trim().toLocaleLowerCase();
+  const normalizedCompany = companyName.trim().toLocaleLowerCase();
+  return (
+    !normalizedName ||
+    ['company owner', 'company owner (administrator)', 'operations staff', 'staff user', 'administrator', 'user'].includes(normalizedName) ||
+    normalizedName === normalizedCompany
+  );
+}
+
 export async function resolveSupabaseAuthState(): Promise<SupabaseAuthResolution> {
   const {
     data: { session },
@@ -88,10 +98,20 @@ export async function resolveSupabaseAuthState(): Promise<SupabaseAuthResolution
     return { status: 'missing_company' };
   }
 
+  const mappedCompany = mapCompanyProfile(company);
+  const mappedUser = mapUserProfile(profile);
+  if (isPlaceholderUserName(mappedUser.full_name, mappedCompany.name)) {
+    const metadataName = String(authUser.user_metadata?.full_name || '').trim();
+    mappedUser.full_name =
+      metadataName ||
+      (authUser.email || '').split('@')[0].replace(/[._-]+/g, ' ').trim() ||
+      'User';
+  }
+
   return {
     status: 'authenticated',
-    user: mapUserProfile(profile),
-    company: mapCompanyProfile(company),
+    user: mappedUser,
+    company: mappedCompany,
   };
 }
 
