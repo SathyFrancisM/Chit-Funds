@@ -16,7 +16,7 @@ import { CompanyProfile, UserProfile } from '../../types';
 import { BRAND_NAME, BRAND_NAME_TAMIL } from '../../utils/brand';
 import { supabase } from '../../lib/supabase';
 import {
-  completeOwnerCompanySetup,
+  createDefaultOwnerCompanyProfile,
   resolveSupabaseAuthState,
   SupabaseAuthContext,
 } from '../../services/supabaseauth';
@@ -33,7 +33,7 @@ interface LocalAuthScreenProps {
   onAuthenticated: (context: SupabaseAuthContext) => void;
 }
 
-type AuthMode = 'login' | 'signup' | 'setup' | 'forgot' | 'expired' | 'verify_pending';
+type AuthMode = 'login' | 'signup' | 'forgot' | 'expired' | 'verify_pending';
 
 const LAST_AUTH_EMAIL_KEY = 'chitflow_last_auth_email';
 
@@ -102,16 +102,12 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
   const { language, setLanguage, t } = useLanguage();
   const [mode, setMode] = useState<AuthMode>(() => {
     if (initialNotice === 'expired_link') return 'expired';
-    if (initialNotice === 'missing_profile') return 'setup';
+    if (initialNotice === 'missing_profile') return 'login';
     return 'login';
   });
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState(() => readStoredEmail(initialEmail));
-  const [companyName, setCompanyName] = useState(BRAND_NAME);
-  const [registrationNo, setRegistrationNo] = useState('');
-  const [companyPhone, setCompanyPhone] = useState('');
-  const [companyAddress, setCompanyAddress] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -121,7 +117,7 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
     initialNotice === 'auth_callback_error'
       ? 'Your verification link could not be completed. Please sign in or request a new link.'
       : initialNotice === 'missing_profile'
-      ? 'Please complete your company setup to continue.'
+      ? ''
       : ''
   );
   const [successMessage, setSuccessMessage] = useState('');
@@ -178,9 +174,11 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
 
       const resolution = await resolveSupabaseAuthState();
       if (resolution.status === 'missing_profile') {
-        setFullName(resolution.fullName);
-        setMode('setup');
-        setError('');
+        const context = await createDefaultOwnerCompanyProfile(
+          resolution.fullName || trimmedEmail.split('@')[0]
+        );
+        await syncManager.sync();
+        onAuthenticated(context);
         return;
       }
       if (resolution.status === 'inactive_profile') {
@@ -264,61 +262,17 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       }
 
       if (data.session) {
-        const resolution = await resolveSupabaseAuthState();
-        if (resolution.status === 'authenticated') {
-          await syncManager.sync();
-          onAuthenticated({
-            user: resolution.user,
-            company: resolution.company,
-          });
-          return;
-        }
-        if (resolution.status === 'missing_profile') {
-          setFullName(resolution.fullName);
-          setMode('setup');
-          setError('');
-          return;
-        }
+        await createDefaultOwnerCompanyProfile(trimmedName);
+        await supabase.auth.signOut();
       }
 
       setPassword('');
       setConfirmPassword('');
-      setMode('verify_pending');
-      setSuccessMessage(t('Account created successfully. Please verify your email.'));
+      setMode('login');
+      setSuccessMessage(t('Account created successfully. Please sign in.'));
     } catch (reason) {
       const raw = reason instanceof Error ? reason.message : '';
       setError(mapAuthErrorMessage(raw, t('Unable to create your account. Please try again.')));
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleCompleteSetup = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setError('');
-
-    if (fullName.trim().length < 2) {
-      setError(t('Please enter your full name (at least 2 characters).'));
-      return;
-    }
-    if (!companyName.trim() || !registrationNo.trim() || !companyPhone.trim() || !companyAddress.trim()) {
-      setError(t('Please complete all company details.'));
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const context = await completeOwnerCompanySetup({
-        companyName: companyName.trim(),
-        registrationNo: registrationNo.trim(),
-        phone: companyPhone.trim(),
-        address: companyAddress.trim(),
-        fullName: fullName.trim(),
-      });
-      await syncManager.sync();
-      onAuthenticated(context);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t('Unable to complete company setup.'));
     } finally {
       setIsSubmitting(false);
     }
@@ -401,8 +355,6 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
       ? t('Sign in to your account')
       : mode === 'signup'
       ? t('Create a new account')
-      : mode === 'setup'
-      ? t('Complete company setup')
       : mode === 'forgot'
       ? t('Reset your password')
       : mode === 'expired'
@@ -559,79 +511,6 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
                 {t('Sign up')}
               </button>
             </p>
-          </form>
-        )}
-
-        {mode === 'setup' && (
-          <form onSubmit={handleCompleteSetup} className="space-y-4" noValidate>
-            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-              Your account is signed in, but the company profile has not been created yet.
-            </p>
-
-            <label className="block text-sm font-medium text-neutral-700">
-              {t('Full Name')}
-              <input
-                required
-                type="text"
-                value={fullName}
-                onChange={(event) => setFullName(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm text-neutral-900"
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-neutral-700">
-              Company Name
-              <input
-                required
-                type="text"
-                value={companyName}
-                onChange={(event) => setCompanyName(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm text-neutral-900"
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-neutral-700">
-              Registration Number
-              <input
-                required
-                type="text"
-                value={registrationNo}
-                onChange={(event) => setRegistrationNo(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm text-neutral-900"
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-neutral-700">
-              Company Phone
-              <input
-                required
-                type="tel"
-                value={companyPhone}
-                onChange={(event) => setCompanyPhone(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm text-neutral-900"
-              />
-            </label>
-
-            <label className="block text-sm font-medium text-neutral-700">
-              Company Address
-              <textarea
-                required
-                rows={2}
-                value={companyAddress}
-                onChange={(event) => setCompanyAddress(event.target.value)}
-                className="mt-1 w-full rounded-lg border border-neutral-300 px-3 py-2.5 text-sm text-neutral-900"
-              />
-            </label>
-
-            {error && <AuthError message={error} />}
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="theme-button-primary w-full rounded-lg px-4 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isSubmitting ? t('Saving…') : 'Complete Setup'}
-            </button>
           </form>
         )}
 

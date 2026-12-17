@@ -147,6 +147,16 @@ export async function completeOwnerCompanySetup(params: {
   };
 }
 
+export async function createDefaultOwnerCompanyProfile(fullName: string): Promise<SupabaseAuthContext> {
+  return completeOwnerCompanySetup({
+    companyName: 'SRI KARPAGAM SMALL SAVINGS',
+    registrationNo: `REG/AUTO/${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+    phone: 'Not provided',
+    address: 'Not provided',
+    fullName,
+  });
+}
+
 export async function getSupabaseAuthContext(): Promise<SupabaseAuthContext> {
   const resolution = await resolveSupabaseAuthState();
 
