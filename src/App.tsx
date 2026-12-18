@@ -14,6 +14,7 @@ import { ReversalModal } from './components/payments/ReversalModal';
 import { AddCashbookEntryModal } from './components/cashbook/AddCashbookEntryModal';
 import { NotificationDrawer } from './components/reminders/NotificationDrawer';
 import { storageService } from './services/storage';
+import { deleteChitFromSupabase } from './services/supabaseSync';
 import { supabase } from './lib/supabase';
 import { syncManager } from './services/syncManager';
 import { resolveSupabaseAuthState, SupabaseAuthContext } from './services/supabaseauth';
@@ -120,6 +121,7 @@ export function App() {
   const [isAddCashbookEntryOpen, setIsAddCashbookEntryOpen] = useState(false);
   const [cashbookTargetChitId, setCashbookTargetChitId] = useState<string | undefined>();
   const [isNotificationDrawerOpen, setIsNotificationDrawerOpen] = useState(false);
+  const [deleteSuccessNotice, setDeleteSuccessNotice] = useState('');
 
   // Sync refresh helper
   const reloadData = useCallback(() => {
@@ -340,6 +342,34 @@ export function App() {
     reloadData();
   };
 
+  const handleDeleteChit = async (chitId: string): Promise<void> => {
+    try {
+      await deleteChitFromSupabase(chitId);
+    } catch (error) {
+      if (import.meta.env.DEV) {
+        console.error('Failed to delete chit from Supabase:', error);
+      }
+      throw new Error('Failed to delete the chit. Please try again.');
+    }
+
+    storageService.deleteChitLocally(chitId);
+    try {
+      await storageService.flush();
+    } catch (error) {
+      if (import.meta.env.DEV) {
+        console.error('Chit deleted in the cloud, but local SQLite synchronization needs retry:', error);
+      }
+    }
+    reloadData();
+
+    setSelectedChitId(null);
+    setCurrentTab('chits');
+    window.sessionStorage.removeItem('app-selected-chit-id');
+    window.sessionStorage.setItem('app-current-tab', 'chits');
+    setDeleteSuccessNotice('Chit deleted successfully.');
+    window.setTimeout(() => setDeleteSuccessNotice(''), 4000);
+  };
+
   const handleUnassignMemberSeat = (membershipId: string) => {
     storageService.unassignMembership(membershipId);
     reloadData();
@@ -493,6 +523,14 @@ export function App() {
 
   return (
     <div className="app-shell min-h-screen flex flex-col font-sans">
+      {deleteSuccessNotice && (
+        <div
+          role="status"
+          className="fixed right-3 top-20 z-[80] max-w-[calc(100vw-1.5rem)] rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800 shadow-lg sm:right-6"
+        >
+          {deleteSuccessNotice}
+        </div>
+      )}
       {/* Sidebar Navigation */}
       <Sidebar
         company={company}
@@ -533,6 +571,7 @@ export function App() {
               key={activeChitInstance.id}
               chit={activeChitInstance}
               onBack={() => setSelectedChitId(null)}
+              onDeleteChit={handleDeleteChit}
               allMembers={members}
               memberships={memberships}
               transactions={transactions}

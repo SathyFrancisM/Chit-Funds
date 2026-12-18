@@ -385,6 +385,13 @@ class StorageService {
     this.set('sync_mappings', list);
   }
 
+  public removeSyncMapping(entityType: SyncEntityType, localId: string): void {
+    const mappings = this.getSyncMappings().filter(
+      (mapping) => !(mapping.entity_type === entityType && mapping.local_id === localId)
+    );
+    this.set('sync_mappings', mappings);
+  }
+
   public markEntityPending(entityType: SyncEntityType, localId: string): void {
     const existing = this.getSyncMapping(entityType, localId);
     this.upsertSyncMapping({
@@ -741,6 +748,43 @@ class StorageService {
     this.markEntityPending('chit_scheme', id);
     this.logAudit('UPDATE_SCHEME', 'chit_scheme', id, `Updated scheme details for ${updated.name}`);
     return updated;
+  }
+
+  public deleteChitLocally(chitId: string): void {
+    const scheme = this.getSchemeById(chitId);
+    if (!scheme) throw new Error('Chit scheme not found');
+
+    const deletedMembershipIds = this.getMemberships()
+      .filter((item) => item.chit_id === chitId)
+      .map((item) => item.id);
+    const deletedTransactionIds = this.getTransactions()
+      .filter((item) => item.chit_id === chitId)
+      .map((item) => item.id);
+    const deletedNotificationIds = this.getNotifications()
+      .filter((item) => item.chit_id !== undefined && item.chit_id === chitId)
+      .map((item) => item.id);
+
+    this.set('schemes', this.getSchemes().filter((item) => item.id !== chitId));
+    this.set('memberships', this.getMemberships().filter((item) => item.chit_id !== chitId));
+    this.set('installment_schedules', this.getInstallmentSchedules().filter((item) => item.chit_id !== chitId));
+    this.set('transactions', this.getTransactions().filter((item) => item.chit_id !== chitId));
+    this.set('notifications', this.getNotifications().filter((item) => item.chit_id !== chitId));
+    this.set('shuffle_winners', this.getShuffleWinners().filter((item) => item.chit_id !== chitId));
+    this.set(
+      'reminder_history',
+      this.getReminderHistory().filter((item) => item.schemeId !== chitId)
+    );
+    this.removeSyncMapping('chit_scheme', chitId);
+    deletedMembershipIds.forEach((id) => this.removeSyncMapping('chit_membership', id));
+    deletedTransactionIds.forEach((id) => this.removeSyncMapping('financial_transaction', id));
+    deletedNotificationIds.forEach((id) => this.removeSyncMapping('notification', id));
+
+    this.logAudit(
+      'DELETE_SCHEME',
+      'chit_scheme',
+      chitId,
+      `Deleted chit ${scheme.name} (${scheme.scheme_code}) and its associated records`
+    );
   }
 
   // Memberships

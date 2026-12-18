@@ -421,6 +421,108 @@ async function syncInstallmentSchedulesForScheme(
   }
 }
 
+export async function deleteChitFromSupabase(localChitId: string): Promise<void> {
+  const { companyId } = await getAuthenticatedCompanyId();
+  const cloudChitId = resolveCloudId('chit_scheme', localChitId);
+
+  if (!cloudChitId) {
+    return;
+  }
+
+  const { data: scheme, error: schemeLookupError } = await supabase
+    .from('chit_schemes')
+    .select('id')
+    .eq('id', cloudChitId)
+    .eq('company_id', companyId)
+    .maybeSingle();
+
+  if (schemeLookupError) {
+    throw new Error(`Failed to verify the chit before deletion: ${schemeLookupError.message}`);
+  }
+  if (!scheme) {
+    return;
+  }
+
+  const deleteSteps: Array<{ name: string; run: () => Promise<{ error: { message: string } | null }> }> = [
+    {
+      name: 'transaction allocations',
+      run: async () => {
+        const { data: transactions } = await supabase
+          .from('financial_transactions')
+          .select('id')
+          .eq('chit_id', cloudChitId);
+        const transactionIds = (transactions || []).map((transaction) => transaction.id);
+        if (transactionIds.length === 0) return { error: null };
+        const result = await supabase
+          .from('transaction_allocations')
+          .delete()
+          .in('transaction_id', transactionIds);
+        return result;
+      },
+    },
+    {
+      name: 'shuffle winners',
+      run: async () => {
+        const result = await supabase.from('shuffle_winners').delete().eq('chit_id', cloudChitId);
+        return result;
+      },
+    },
+    {
+      name: 'financial transactions',
+      run: async () => {
+        const result = await supabase.from('financial_transactions').delete().eq('chit_id', cloudChitId);
+        return result;
+      },
+    },
+    {
+      name: 'notifications',
+      run: async () => {
+        const result = await supabase.from('notifications').delete().eq('chit_id', cloudChitId);
+        return result;
+      },
+    },
+    {
+      name: 'reminder history',
+      run: async () => {
+        const result = await supabase.from('reminder_history').delete().eq('chit_id', cloudChitId);
+        return result;
+      },
+    },
+    {
+      name: 'installment schedules',
+      run: async () => {
+        const result = await supabase.from('installment_schedules').delete().eq('chit_id', cloudChitId);
+        return result;
+      },
+    },
+    {
+      name: 'chit memberships',
+      run: async () => {
+        const result = await supabase.from('chit_memberships').delete().eq('chit_id', cloudChitId);
+        return result;
+      },
+    },
+    {
+      name: 'chit scheme',
+      run: async () => {
+        const result = await supabase
+          .from('chit_schemes')
+          .delete()
+          .eq('id', cloudChitId)
+          .eq('company_id', companyId);
+        return result;
+      },
+    },
+  ];
+
+  for (const step of deleteSteps) {
+    const { error } = await step.run();
+    if (error) {
+      throw new Error(`Failed to delete ${step.name}: ${error.message}`);
+    }
+  }
+}
+
 export async function pullSchemesAndMerge(companyId: string): Promise<void> {
   const { data: cloudSchemes, error } = await supabase
     .from('chit_schemes')
