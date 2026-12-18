@@ -168,7 +168,7 @@ export const MemberListView: React.FC<MemberListViewProps> = ({
                 No subscribers match the current filter.
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="member-table-container w-full overflow-x-auto overflow-y-visible">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-semibold uppercase tracking-wider text-[11px]">
                     <tr>

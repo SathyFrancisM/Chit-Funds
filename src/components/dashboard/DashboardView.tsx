@@ -146,7 +146,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return new Map(schemes.map((s) => [s.id, s]));
   }, [schemes]);
 
-  const userDisplayName = String(currentUser.full_name || '').trim() || 'User';
+  const userDisplayName = String(currentUser.full_name || '').trim();
+  const welcomeMessage = language === 'ta'
+    ? (userDisplayName ? `வணக்கம், ${userDisplayName}` : 'வணக்கம்')
+    : (userDisplayName ? `Welcome back, ${userDisplayName}` : 'Welcome back');
 
   const recentTransactions = useMemo(() => {
     return [...transactions].slice(0, 6);
@@ -161,7 +164,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="flex items-center space-x-2">
               <span className="w-2 h-2 rounded-full bg-[#111111]" />
               <h1 className="text-xl sm:text-2xl font-bold text-[#111111] tracking-tight">
-                {language === 'ta' ? `வணக்கம், ${userDisplayName.split(/\s+/)[0]}` : `Welcome back, ${userDisplayName.split(/\s+/)[0]}`}
+                {welcomeMessage}
               </h1>
             </div>
             <p className="text-xs sm:text-sm text-neutral-500 mt-1">
@@ -479,7 +482,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         ) : (
           <div
-            className="overflow-visible md:max-h-[65vh] md:overflow-y-auto overscroll-contain md:touch-pan-y"
+            className="overflow-x-auto overflow-y-visible"
             data-mobile-scroll="true"
           >
             <table className="w-full table-fixed md:table-auto text-left text-xs">

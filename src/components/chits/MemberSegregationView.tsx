@@ -137,7 +137,7 @@ export const MemberSegregationView: React.FC<MemberSegregationViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="w-full min-w-0 max-h-[65vh] overflow-auto overscroll-contain touch-pan-x scroll-smooth">
+        <div className="member-table-container w-full min-w-0 overflow-x-auto overflow-y-visible">
           <table className="w-full min-w-[2000px] text-left text-xs">
             <thead className="sticky top-0 z-10 border-b border-neutral-200 bg-neutral-50 text-[10px] font-bold uppercase tracking-wide text-neutral-600">
               <tr>

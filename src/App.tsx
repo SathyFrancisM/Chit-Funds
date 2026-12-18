@@ -65,8 +65,25 @@ export function App() {
   }, [theme]);
 
   // Navigation & View state
-  const [currentTab, setCurrentTab] = useState<string>('dashboard');
-  const [selectedChitId, setSelectedChitId] = useState<string | null>(null);
+  const [currentTab, setCurrentTab] = useState<string>(() => {
+    const savedTab = window.sessionStorage.getItem('app-current-tab');
+    return savedTab || 'dashboard';
+  });
+  const [selectedChitId, setSelectedChitId] = useState<string | null>(() =>
+    window.sessionStorage.getItem('app-selected-chit-id')
+  );
+
+  useEffect(() => {
+    window.sessionStorage.setItem('app-current-tab', currentTab);
+  }, [currentTab]);
+
+  useEffect(() => {
+    if (selectedChitId) {
+      window.sessionStorage.setItem('app-selected-chit-id', selectedChitId);
+    } else {
+      window.sessionStorage.removeItem('app-selected-chit-id');
+    }
+  }, [selectedChitId]);
   const [ledgerMemberToOpen, setLedgerMemberToOpen] = useState<string | undefined>();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -228,6 +245,8 @@ export function App() {
       if (event === 'SIGNED_OUT' || !session) {
         setAuthStatus('unauthenticated');
         setSelectedChitId(null);
+        window.sessionStorage.removeItem('app-current-tab');
+        window.sessionStorage.removeItem('app-selected-chit-id');
         setActiveReceiptTx(null);
         setActiveLedgerTarget(null);
         setIsMobileSidebarOpen(false);
@@ -262,6 +281,8 @@ export function App() {
     setAuthError('');
     setCurrentTab('dashboard');
     setSelectedChitId(null);
+    window.sessionStorage.removeItem('app-current-tab');
+    window.sessionStorage.removeItem('app-selected-chit-id');
     setActiveReceiptTx(null);
     setActiveLedgerTarget(null);
     setIsMobileSidebarOpen(false);

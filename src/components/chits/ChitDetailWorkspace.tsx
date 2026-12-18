@@ -109,7 +109,20 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
   const { t, getWinnerWhatsAppMessage } = useLanguage();
   const [activeTab, setActiveTab] = useState<
     'overview' | 'members' | 'collections' | 'cashbook' | 'schedule'
-  >('members');
+  >(() => {
+    const savedTab = window.sessionStorage.getItem(`chit-workspace-tab:${chit.id}`);
+    return savedTab === 'overview'
+      || savedTab === 'members'
+      || savedTab === 'collections'
+      || savedTab === 'cashbook'
+      || savedTab === 'schedule'
+      ? savedTab
+      : 'members';
+  });
+
+  useEffect(() => {
+    window.sessionStorage.setItem(`chit-workspace-tab:${chit.id}`, activeTab);
+  }, [activeTab, chit.id]);
 
   const [memberSearch, setMemberSearch] = useState('');
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | 'paid' | 'partial' | 'unpaid'>('all');
@@ -814,7 +827,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
         />
       )}
       {activeTab === 'members' && !isSegregationViewOpen && (
-        <div className="w-full min-w-0 max-h-[calc(100dvh-8rem)] overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border border-neutral-200 bg-white shadow-xs">
+        <div className="w-full min-w-0 rounded-xl border border-neutral-200 bg-white shadow-xs">
           {/* Header & Filter Controls */}
           <div className="p-4 border-b border-neutral-200 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -980,7 +993,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
               </div>
             )}
 
-          <div className="w-full min-w-0 max-h-[65vh] overflow-auto overscroll-contain touch-pan-x scroll-smooth">
+          <div className="member-table-container w-full min-w-0 overflow-x-auto overflow-y-visible">
             <table className="w-full min-w-[1500px] text-left text-xs">
               <thead className="sticky top-0 z-10 bg-neutral-50 border-b border-neutral-200 text-neutral-600 font-semibold uppercase tracking-wider text-[11px]">
                 <tr>
