@@ -481,13 +481,7 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
         return result;
       },
     },
-    {
-      name: 'reminder history',
-      run: async () => {
-        const result = await supabase.from('reminder_history').delete().eq('chit_id', cloudChitId);
-        return result;
-      },
-    },
+  
     {
       name: 'installment schedules',
       run: async () => {
