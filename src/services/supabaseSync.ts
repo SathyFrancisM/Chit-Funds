@@ -434,6 +434,7 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
   const cloudChitId = resolveCloudId('chit_scheme', localChitId);
 
   if (!cloudChitId) {
+    // A never-synced local chit has no cloud row to delete.
     return;
   }
 
@@ -448,6 +449,7 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     throw new Error(`Failed to verify the chit before deletion: ${schemeLookupError.message}`);
   }
   if (!scheme) {
+    // The scheme is already absent in Supabase; local deletion can proceed.
     return;
   }
 
@@ -455,11 +457,14 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     {
       name: 'transaction allocations',
       run: async () => {
-        const { data: transactions } = await supabase
+        const { data: transactions, error: transactionLookupError } = await supabase
           .from('financial_transactions')
           .select('id')
           .eq('chit_id', cloudChitId)
           .eq('company_id', companyId);
+        if (transactionLookupError) {
+          return { error: transactionLookupError };
+        }
         const transactionIds = (transactions || []).map((transaction) => transaction.id);
         if (transactionIds.length === 0) return { error: null };
         const result = await supabase
@@ -484,7 +489,11 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     {
       name: 'notifications',
       run: async () => {
-        const result = await supabase.from('notifications').delete().eq('chit_id', cloudChitId);
+        const result = await supabase
+          .from('notifications')
+          .delete()
+          .eq('chit_id', cloudChitId)
+          .eq('company_id', companyId);
         return result;
       },
     },
@@ -510,8 +519,7 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
           .from('chit_schemes')
           .delete()
           .eq('id', cloudChitId)
-          .eq('company_id', companyId)
-          
+          .eq('company_id', companyId);
         return result;
       },
     },
@@ -522,6 +530,20 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     if (error) {
       throw new Error(`Failed to delete ${step.name}: ${error.message}`);
     }
+  }
+
+  const { data: remainingScheme, error: verifyError } = await supabase
+    .from('chit_schemes')
+    .select('id')
+    .eq('id', cloudChitId)
+    .eq('company_id', companyId)
+    .maybeSingle();
+
+  if (verifyError) {
+    throw new Error(`Failed to verify chit scheme deletion: ${verifyError.message}`);
+  }
+  if (remainingScheme) {
+    throw new Error('Chit scheme could not be deleted from Supabase.');
   }
 }
 
