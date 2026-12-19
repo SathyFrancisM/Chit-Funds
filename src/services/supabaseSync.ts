@@ -428,7 +428,7 @@ async function syncInstallmentSchedulesForScheme(
 }
 
 export async function deleteChitFromSupabase(localChitId: string): Promise<void> {
-  const { userId, companyId } = await getAuthenticatedCompanyId();
+  const { companyId } = await getAuthenticatedCompanyId();
   const cloudChitId = resolveCloudId('chit_scheme', localChitId);
 
   if (!cloudChitId) {
@@ -440,7 +440,6 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     .select('id')
     .eq('id', cloudChitId)
     .eq('company_id', companyId)
-    .eq('created_by', userId)
     .maybeSingle();
 
   if (schemeLookupError) {
@@ -517,7 +516,7 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
           .delete()
           .eq('id', cloudChitId)
           .eq('company_id', companyId)
-          .eq('created_by', userId);
+          
         return result;
       },
     },
