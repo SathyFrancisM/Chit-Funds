@@ -10,7 +10,7 @@ import { syncManager } from './syncManager';
 
 // In-memory mock store for Supabase tables
 const mockDb = {
-  user: { id: 'ab1f0f93-f3fc-440b-ac66-481b6a951c0c' },
+  user: { id: '11111111-1111-4111-8111-111111111111' },
   company: {
     id: '83177ffa-3a10-4337-9e52-420e0b3dac39',
     name: 'SRI KARPAGAM SMALL SAVINGS',
@@ -26,7 +26,7 @@ const mockDb = {
   },
   user_profiles: [
     {
-      id: 'ab1f0f93-f3fc-440b-ac66-481b6a951c0c',
+      id: '11111111-1111-4111-8111-111111111111',
       company_id: '83177ffa-3a10-4337-9e52-420e0b3dac39',
       email: 'owner@example.com',
       full_name: 'Company Owner (Administrator)',

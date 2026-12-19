@@ -37,7 +37,7 @@ async function getAuthenticatedCompanyId(): Promise<{ userId: string; companyId:
     .select('company_id')
     .eq('id', user.id)
     .eq('is_active', true)
-    .single();
+    .maybeSingle();
 
   if (profileError || !profile) {
     throw new Error(
@@ -180,10 +180,12 @@ export async function pushMembersToSupabase(companyId: string): Promise<void> {
           .eq('id', existingCloudId)
           .eq('company_id', companyId)
           .select('id')
-          .single();
+          .maybeSingle();
 
         if (error) throw new Error(error.message);
-        storageService.markEntitySynced('company_member', member.id, data.id);
+        if (data) {
+          storageService.markEntitySynced('company_member', member.id, data.id);
+        }
       } else {
         // Deduplicate by (company_id, phone_normalized) before inserting
         const { data: existingByPhone, error: lookupError } = await supabase
@@ -306,10 +308,8 @@ export async function pullMembersAndMerge(companyId: string): Promise<void> {
 // ============================================================================
 // STEP 6 — Sync Chit Schemes, Memberships & Installment Schedules
 // ============================================================================
-export async function pushSchemesToSupabase(companyId: string, userId: string): Promise<void> {
-  const localSchemes = storageService
-    .getSchemes()
-    .filter((scheme) => !scheme.created_by || scheme.created_by === userId);
+export async function pushSchemesToSupabase(companyId: string): Promise<void> {
+  const localSchemes = storageService.getSchemes();
 
   for (const scheme of localSchemes) {
     const mapping = storageService.getSyncMapping('chit_scheme', scheme.id);
@@ -325,7 +325,6 @@ export async function pushSchemesToSupabase(companyId: string, userId: string): 
       let cloudSchemeId = existingCloudId;
       const payload = {
         company_id: companyId,
-        created_by: userId,
         name: scheme.name,
         scheme_code: scheme.scheme_code,
         start_date: scheme.start_date,
@@ -350,17 +349,21 @@ export async function pushSchemesToSupabase(companyId: string, userId: string): 
           .update(payload)
           .eq('id', cloudSchemeId)
           .eq('company_id', companyId)
-          .eq('created_by', userId)
           .select('id')
-          .single();
+          .maybeSingle();
         if (error) throw new Error(error.message);
-        cloudSchemeId = data.id;
-      } else {
+        if (!data) {
+          cloudSchemeId = null;
+        } else {
+          cloudSchemeId = data.id;
+        }
+      }
+
+      if (!cloudSchemeId) {
         const { data: existingByCode, error: lookupError } = await supabase
           .from('chit_schemes')
           .select('id')
           .eq('company_id', companyId)
-          .eq('created_by', userId)
           .eq('scheme_code', scheme.scheme_code)
           .maybeSingle();
         if (lookupError) throw new Error(lookupError.message);
@@ -371,8 +374,7 @@ export async function pushSchemesToSupabase(companyId: string, userId: string): 
             .from('chit_schemes')
             .update(payload)
             .eq('id', cloudSchemeId)
-            .eq('company_id', companyId)
-            .eq('created_by', userId);
+            .eq('company_id', companyId);
         } else {
           const { data: inserted, error: insertError } = await supabase
             .from('chit_schemes')
@@ -456,7 +458,8 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
         const { data: transactions } = await supabase
           .from('financial_transactions')
           .select('id')
-          .eq('chit_id', cloudChitId);
+          .eq('chit_id', cloudChitId)
+          .eq('company_id', companyId);
         const transactionIds = (transactions || []).map((transaction) => transaction.id);
         if (transactionIds.length === 0) return { error: null };
         const result = await supabase
@@ -470,7 +473,11 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     {
       name: 'financial transactions',
       run: async () => {
-        const result = await supabase.from('financial_transactions').delete().eq('chit_id', cloudChitId);
+        const result = await supabase
+          .from('financial_transactions')
+          .delete()
+          .eq('chit_id', cloudChitId)
+          .eq('company_id', companyId);
         return result;
       },
     },
@@ -529,29 +536,41 @@ export async function deleteChitCompletely(localChitId: string): Promise<void> {
   await storageService.flush();
 }
 
-export async function pullSchemesAndMerge(companyId: string, userId: string): Promise<void> {
+export async function pullSchemesAndMerge(companyId: string): Promise<void> {
   const { data: cloudSchemes, error } = await supabase
     .from('chit_schemes')
     .select('*')
     .eq('company_id', companyId)
-    .eq('created_by', userId)
     .order('created_at', { ascending: false });
 
   if (error) {
     throw new Error(`Could not pull chit schemes: ${error.message}`);
   }
 
-  const localSchemes = storageService
-    .getSchemes()
-    .filter((scheme) => !scheme.created_by || scheme.created_by === userId);
-  const byId = new Map(localSchemes.map((s) => [s.id, s]));
-  const byCode = new Map(localSchemes.map((s) => [s.scheme_code.toLowerCase(), s]));
+  const localSchemes = storageService.getSchemes();
+  const cloudIds = new Set((cloudSchemes || []).map((scheme) => scheme.id as string));
+
+  for (const localScheme of localSchemes) {
+    const mapping = storageService.getSyncMapping('chit_scheme', localScheme.id);
+    const mappedCloudId = mapping?.cloud_id;
+    const isSyncedMapping = mapping?.sync_status === 'synced';
+    const stillExistsInCloud =
+      cloudIds.has(localScheme.id) ||
+      (mappedCloudId ? cloudIds.has(mappedCloudId) : false);
+
+    if (isSyncedMapping && !stillExistsInCloud) {
+      storageService.deleteChitLocally(localScheme.id);
+    }
+  }
+
+  const remainingLocalSchemes = storageService.getSchemes();
+  const byId = new Map(remainingLocalSchemes.map((s) => [s.id, s]));
+  const byCode = new Map(remainingLocalSchemes.map((s) => [s.scheme_code.toLowerCase(), s]));
 
   for (const row of cloudSchemes || []) {
     const cloudScheme: ChitScheme = {
       id: row.id,
       company_id: row.company_id,
-      created_by: row.created_by,
       name: row.name,
       scheme_code: row.scheme_code,
       start_date: row.start_date,
@@ -644,9 +663,11 @@ export async function pushMembershipsToSupabase(): Promise<void> {
           .update(payload)
           .eq('id', existingCloudId)
           .select('id')
-          .single();
+          .maybeSingle();
         if (error) throw new Error(error.message);
-        storageService.markEntitySynced('chit_membership', membership.id, data.id);
+        if (data) {
+          storageService.markEntitySynced('chit_membership', membership.id, data.id);
+        }
       } else {
         const { data: existingSeat, error: lookupError } = await supabase
           .from('chit_memberships')
@@ -679,7 +700,7 @@ export async function pushMembershipsToSupabase(): Promise<void> {
 export async function pullMembershipsAndMerge(companyId: string): Promise<void> {
   const { data: cloudMemberships, error } = await supabase
     .from('chit_memberships')
-    .select('*, chit_schemes!inner(company_id, created_by)')
+    .select('*, chit_schemes!inner(company_id)')
     .eq('chit_schemes.company_id', companyId)
     .order('created_at', { ascending: true });
 
@@ -797,10 +818,16 @@ export async function pushTransactionsToSupabase(companyId: string): Promise<voi
           .eq('id', cloudTxId)
           .eq('company_id', companyId)
           .select('id')
-          .single();
+          .maybeSingle();
         if (error) throw new Error(error.message);
-        cloudTxId = data.id;
-      } else {
+        if (!data) {
+          cloudTxId = null;
+        } else {
+          cloudTxId = data.id;
+        }
+      }
+
+      if (!cloudTxId) {
         // Idempotency check by (company_id, receipt_no) so retries never create duplicate payments
         const { data: existingByReceipt, error: lookupError } = await supabase
           .from('financial_transactions')
@@ -880,7 +907,7 @@ async function syncTransactionAllocation(
 export async function pullTransactionsAndMerge(companyId: string): Promise<void> {
   const { data: cloudTxs, error } = await supabase
     .from('financial_transactions')
-    .select('*, chit_schemes!inner(company_id, created_by)')
+    .select('*, chit_schemes!inner(company_id)')
     .eq('company_id', companyId)
     .order('created_at', { ascending: false });
 
@@ -1130,7 +1157,7 @@ export async function syncNotifications(companyId: string): Promise<void> {
 export async function pushAllPendingToSupabase(): Promise<void> {
   const { userId, companyId } = await getAuthenticatedCompanyId();
   await pushMembersToSupabase(companyId);
-  await pushSchemesToSupabase(companyId, userId);
+  await pushSchemesToSupabase(companyId);
   await pushMembershipsToSupabase();
   await pushTransactionsToSupabase(companyId);
   await syncAuditLogs(companyId, userId);
@@ -1143,7 +1170,7 @@ export async function pullAllFromSupabase(): Promise<void> {
 
   await syncCompanyFromSupabase();
   await pullMembersAndMerge(companyId);
-  await pullSchemesAndMerge(companyId, userId);
+  await pullSchemesAndMerge(companyId);
   await pullMembershipsAndMerge(companyId);
   await pullTransactionsAndMerge(companyId);
   await syncAuditLogs(companyId, userId);

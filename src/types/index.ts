@@ -43,7 +43,6 @@ export type ChitStatus = 'draft' | 'active' | 'completed' | 'cancelled';
 export interface ChitScheme {
   id: string;
   company_id: string;
-  created_by?: string;
   name: string;
   scheme_code: string;
   start_date: string; // YYYY-MM-DD
