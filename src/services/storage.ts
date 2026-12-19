@@ -437,7 +437,11 @@ class StorageService {
   }
 
   public setSchemesFromCloud(schemes: ChitScheme[]): void {
-    this.set('schemes', schemes);
+    const currentUserId = this.getCurrentUser().id;
+    this.set(
+      'schemes',
+      schemes.filter((scheme) => !scheme.created_by || scheme.created_by === currentUserId)
+    );
   }
 
   public setMembershipsFromCloud(memberships: ChitMembership[]): void {
@@ -560,7 +564,9 @@ class StorageService {
 
   // Schemes
   public getSchemes(): ChitScheme[] {
-    return this.get<ChitScheme[]>('schemes', []);
+    const schemes = this.get<ChitScheme[]>('schemes', []);
+    const currentUserId = this.getCurrentUser().id;
+    return schemes.filter((scheme) => !scheme.created_by || scheme.created_by === currentUserId);
   }
 
   public getInstallmentSchedules(chitId?: string): InstallmentScheduleItem[] {
@@ -596,6 +602,7 @@ class StorageService {
       ...data,
       id: `chit-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       company_id: company.id,
+      created_by: this.getCurrentUser().id,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -659,6 +666,7 @@ class StorageService {
       ...schemeData,
       id: chitId,
       company_id: company.id,
+      created_by: this.getCurrentUser().id,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };

@@ -14,7 +14,7 @@ import { ReversalModal } from './components/payments/ReversalModal';
 import { AddCashbookEntryModal } from './components/cashbook/AddCashbookEntryModal';
 import { NotificationDrawer } from './components/reminders/NotificationDrawer';
 import { storageService } from './services/storage';
-import { deleteChitFromSupabase } from './services/supabaseSync';
+import { deleteChitCompletely } from './services/supabaseSync';
 import { supabase } from './lib/supabase';
 import { syncManager } from './services/syncManager';
 import { resolveSupabaseAuthState, SupabaseAuthContext } from './services/supabaseauth';
@@ -344,22 +344,19 @@ export function App() {
 
   const handleDeleteChit = async (chitId: string): Promise<void> => {
     try {
-      await deleteChitFromSupabase(chitId);
+      await deleteChitCompletely(chitId);
     } catch (error) {
-      if (import.meta.env.DEV) {
-        console.error('Failed to delete chit from Supabase:', error);
-      }
-      throw new Error('Failed to delete the chit. Please try again.');
+      console.error('Failed to delete chit:', error);
+
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Failed to delete chit.';
+
+      setDeleteSuccessNotice(message);
+      return;
     }
 
-    storageService.deleteChitLocally(chitId);
-    try {
-      await storageService.flush();
-    } catch (error) {
-      if (import.meta.env.DEV) {
-        console.error('Chit deleted in the cloud, but local SQLite synchronization needs retry:', error);
-      }
-    }
     reloadData();
 
     setSelectedChitId(null);

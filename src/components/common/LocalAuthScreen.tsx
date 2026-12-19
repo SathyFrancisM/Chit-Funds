@@ -21,6 +21,7 @@ import {
   SupabaseAuthContext,
 } from '../../services/supabaseauth';
 import { syncManager } from '../../services/syncManager';
+import { storageService } from '../../services/storage';
 import { useLanguage } from '../../context/LanguageContext';
 
 export type InitialAuthScreenNotice = 'none' | 'expired_link' | 'auth_callback_error' | 'missing_profile';
@@ -184,6 +185,8 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
         const context = await createDefaultOwnerCompanyProfile(
           resolution.fullName || trimmedEmail.split('@')[0]
         );
+        storageService.setCurrentUser(context.user);
+        storageService.syncCompanyProfileFromCloud(context.company);
         await syncManager.sync();
         onAuthenticated(context);
         return;
@@ -203,6 +206,8 @@ export const LocalAuthScreen: React.FC<LocalAuthScreenProps> = ({
         return;
       }
 
+      storageService.setCurrentUser(resolution.user);
+      storageService.syncCompanyProfileFromCloud(resolution.company);
       await syncManager.sync();
       onAuthenticated({
         user: resolution.user,
