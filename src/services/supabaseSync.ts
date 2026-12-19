@@ -466,13 +466,7 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
         return result;
       },
     },
-    {
-      name: 'shuffle winners',
-      run: async () => {
-        const result = await supabase.from('shuffle_winners').delete().eq('chit_id', cloudChitId);
-        return result;
-      },
-    },
+    
     {
       name: 'financial transactions',
       run: async () => {
