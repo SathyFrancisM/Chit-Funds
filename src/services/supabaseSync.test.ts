@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { storageService } from './storage';
 import {
+  deleteChitCompletely,
+  pullSchemesAndMerge,
   pullMembersAndMerge,
   pushMembersToSupabase,
+  pushSchemesToSupabase,
   pushTransactionsToSupabase,
   syncCompanyFromSupabase,
 } from './supabaseSync';
@@ -36,6 +39,7 @@ const mockDb = {
     },
   ],
   company_members: [] as Record<string, unknown>[],
+  chit_schemes: [] as Record<string, unknown>[],
   financial_transactions: [] as Record<string, unknown>[],
   transaction_allocations: [] as Record<string, unknown>[],
 };
@@ -71,6 +75,7 @@ vi.mock('../lib/supabase', () => {
     const filters: Array<(row: Record<string, unknown>) => boolean> = [];
     let pendingInsert: Record<string, unknown> | null = null;
     let pendingUpdate: Record<string, unknown> | null = null;
+    let pendingDelete = false;
 
     const executeSelect = () => {
       const source =
@@ -80,6 +85,8 @@ vi.mock('../lib/supabase', () => {
           ? mockDb.user_profiles
           : table === 'company_members'
           ? mockDb.company_members
+          : table === 'chit_schemes'
+          ? mockDb.chit_schemes
           : table === 'financial_transactions'
           ? mockDb.financial_transactions
           : table === 'transaction_allocations'
@@ -104,10 +111,19 @@ vi.mock('../lib/supabase', () => {
         pendingUpdate = payload;
         return builder;
       },
+      delete: () => {
+        pendingDelete = true;
+        return builder;
+      },
+      in: (col: string, vals: unknown[]) => {
+        filters.push((row) => vals.includes(row[col]));
+        return builder;
+      },
       single: async () => {
         if (pendingInsert) {
           const row = { id: nextUuid(), ...pendingInsert };
           if (table === 'company_members') mockDb.company_members.push(row);
+          if (table === 'chit_schemes') mockDb.chit_schemes.push(row);
           if (table === 'financial_transactions') mockDb.financial_transactions.push(row);
           return { data: row, error: null };
         }
@@ -121,9 +137,41 @@ vi.mock('../lib/supabase', () => {
       },
       maybeSingle: async () => {
         const rows = executeSelect();
+        if (pendingUpdate && rows[0]) {
+          Object.assign(rows[0], pendingUpdate);
+        }
         return { data: rows[0] || null, error: null };
       },
       then: (resolve: (value: { data: unknown; error: null }) => void) => {
+        if (pendingDelete) {
+          const source =
+            table === 'chit_schemes'
+              ? mockDb.chit_schemes
+              : table === 'chit_memberships'
+              ? []
+              : table === 'financial_transactions'
+              ? mockDb.financial_transactions
+              : table === 'notifications'
+              ? []
+              : table === 'installment_schedules'
+              ? []
+              : table === 'transaction_allocations'
+              ? mockDb.transaction_allocations
+              : [];
+          const rows = source.filter((row) => filters.every((fn) => fn(row)));
+          rows.forEach((row) => {
+            const index = source.indexOf(row);
+            if (index >= 0) source.splice(index, 1);
+          });
+          resolve({ data: null, error: null });
+          return;
+        }
+        if (pendingUpdate) {
+          const rows = executeSelect();
+          if (rows[0]) Object.assign(rows[0], pendingUpdate);
+          resolve({ data: rows[0] || null, error: null });
+          return;
+        }
         if (pendingInsert && table === 'transaction_allocations') {
           mockDb.transaction_allocations.push({ id: nextUuid(), ...pendingInsert });
           resolve({ data: pendingInsert, error: null });
@@ -149,6 +197,7 @@ vi.mock('../lib/supabase', () => {
 describe('Supabase Sync & ID Mapping', () => {
   beforeEach(async () => {
     mockDb.company_members = [];
+    mockDb.chit_schemes = [];
     mockDb.financial_transactions = [];
     mockDb.transaction_allocations = [];
     uuidSeq = 1;
@@ -258,6 +307,43 @@ describe('Supabase Sync & ID Mapping', () => {
     expect(mockDb.financial_transactions).toHaveLength(1);
     expect(mockDb.financial_transactions[0].is_reversed).toBe(true);
     expect(mockDb.financial_transactions[0].reversal_reason).toBe('Wrong entry');
+  });
+
+  it('does not recreate a deleted chit after pull or a second sync', async () => {
+    await syncCompanyFromSupabase();
+
+    const scheme = storageService.addScheme({
+      name: 'Test Chit A',
+      scheme_code: 'TEST-A',
+      start_date: '2026-01-01',
+      duration_months: 21,
+      installment_frequency: 'monthly',
+      monthly_installment_amount: 1000,
+      total_pot_amount: 20000,
+      total_seats: 20,
+      due_day: 5,
+      planned_maturity_date: '2027-01-01',
+      currency: 'INR',
+      status: 'active',
+    });
+
+    await pushSchemesToSupabase(mockDb.company.id);
+    expect(mockDb.chit_schemes).toHaveLength(1);
+
+    await deleteChitCompletely(scheme.id);
+    expect(mockDb.chit_schemes).toHaveLength(0);
+    expect(storageService.getSchemes()).not.toContainEqual(
+      expect.objectContaining({ scheme_code: 'TEST-A' })
+    );
+
+    await pullSchemesAndMerge(mockDb.company.id);
+    await pushSchemesToSupabase(mockDb.company.id);
+    await pullSchemesAndMerge(mockDb.company.id);
+
+    expect(mockDb.chit_schemes).toHaveLength(0);
+    expect(storageService.getSchemes()).not.toContainEqual(
+      expect.objectContaining({ scheme_code: 'TEST-A' })
+    );
   });
 
   it('reports sync status cleanly via syncManager', () => {

@@ -575,12 +575,13 @@ export async function pullSchemesAndMerge(companyId: string): Promise<void> {
   for (const localScheme of localSchemes) {
     const mapping = storageService.getSyncMapping('chit_scheme', localScheme.id);
     const mappedCloudId = mapping?.cloud_id;
-    const isSyncedMapping = mapping?.sync_status === 'synced';
     const stillExistsInCloud =
       cloudIds.has(localScheme.id) ||
       (mappedCloudId ? cloudIds.has(mappedCloudId) : false);
 
-    if (isSyncedMapping && !stillExistsInCloud) {
+    // Preserve new unsynced local chits (mapping or cloud_id absent).
+    // Remove only chits that have a known cloud ID and were deleted remotely.
+    if (mappedCloudId && !stillExistsInCloud) {
       storageService.deleteChitLocally(localScheme.id);
     }
   }
