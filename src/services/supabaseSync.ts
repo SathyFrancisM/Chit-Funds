@@ -676,12 +676,11 @@ export async function pushMembershipsToSupabase(): Promise<void> {
   }
 }
 
-export async function pullMembershipsAndMerge(companyId: string, userId: string): Promise<void> {
+export async function pullMembershipsAndMerge(companyId: string): Promise<void> {
   const { data: cloudMemberships, error } = await supabase
     .from('chit_memberships')
     .select('*, chit_schemes!inner(company_id, created_by)')
     .eq('chit_schemes.company_id', companyId)
-    .eq('chit_schemes.created_by', userId)
     .order('created_at', { ascending: true });
 
   if (error) {
@@ -878,12 +877,11 @@ async function syncTransactionAllocation(
   });
 }
 
-export async function pullTransactionsAndMerge(companyId: string, userId: string): Promise<void> {
+export async function pullTransactionsAndMerge(companyId: string): Promise<void> {
   const { data: cloudTxs, error } = await supabase
     .from('financial_transactions')
     .select('*, chit_schemes!inner(company_id, created_by)')
     .eq('company_id', companyId)
-    .eq('chit_schemes.created_by', userId)
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -1142,12 +1140,14 @@ export async function pushAllPendingToSupabase(): Promise<void> {
 
 export async function pullAllFromSupabase(): Promise<void> {
   const { userId, companyId } = await getAuthenticatedCompanyId();
+
   await syncCompanyFromSupabase();
   await pullMembersAndMerge(companyId);
   await pullSchemesAndMerge(companyId, userId);
-  await pullMembershipsAndMerge(companyId, userId);
-  await pullTransactionsAndMerge(companyId, userId);
+  await pullMembershipsAndMerge(companyId);
+  await pullTransactionsAndMerge(companyId);
   await syncAuditLogs(companyId, userId);
   await syncNotifications(companyId);
+
   await storageService.flush();
 }
