@@ -12,12 +12,17 @@ export interface SyncStatusSnapshot {
   isOnline: boolean;
 }
 
+type SyncOperation = 'pull' | 'push' | 'sync';
+
 class SyncManager {
   private initialized = false;
   private state: SyncEngineState = 'idle';
   private lastSyncedAt: string | null = null;
   private lastError: string | null = null;
   private inFlight: Promise<SyncStatusSnapshot> | null = null;
+  private activeOperation: SyncOperation | null = null;
+  private queuedOperation: SyncOperation | null = null;
+  private queuedResolvers: Array<(snapshot: SyncStatusSnapshot) => void> = [];
   private pushDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryAttempts = 0;
@@ -57,25 +62,22 @@ class SyncManager {
   }
 
   public async pull(): Promise<SyncStatusSnapshot> {
-    return this.runExclusive(async () => {
-      await pullAllFromSupabase();
-      this.onDataChangedCallback?.();
-    });
+    return this.enqueue('pull');
   }
 
   public async push(): Promise<SyncStatusSnapshot> {
-    return this.runExclusive(async () => {
-      await pushAllPendingToSupabase();
-      this.onDataChangedCallback?.();
-    });
+    if (storageService.getPendingSyncCount() === 0) {
+      return this.getSyncStatus();
+    }
+    return this.enqueue('push');
   }
 
   public async sync(): Promise<SyncStatusSnapshot> {
-    return this.runExclusive(async () => {
-      await pullAllFromSupabase();
-      await pushAllPendingToSupabase();
-      this.onDataChangedCallback?.();
-    });
+    if (this.pushDebounceTimer) {
+      clearTimeout(this.pushDebounceTimer);
+      this.pushDebounceTimer = null;
+    }
+    return this.enqueue('sync');
   }
 
   public async retry(): Promise<SyncStatusSnapshot> {
@@ -107,20 +109,44 @@ class SyncManager {
     }, delayMs);
   }
 
-  private async runExclusive(work: () => Promise<void>): Promise<SyncStatusSnapshot> {
-    if (this.inFlight) {
-      return this.inFlight;
-    }
+  private operationCovers(active: SyncOperation, requested: SyncOperation): boolean {
+    if (active === 'sync' || active === requested) return true;
+    return false;
+  }
 
+  private mergeOperation(
+    queued: SyncOperation | null,
+    requested: SyncOperation
+  ): SyncOperation {
+    if (!queued) return requested;
+    if (queued === requested) return queued;
+    return 'sync';
+  }
+
+  private enqueue(operation: SyncOperation): Promise<SyncStatusSnapshot> {
+    if (this.inFlight && this.activeOperation) {
+      if (this.operationCovers(this.activeOperation, operation)) {
+        return this.inFlight;
+      }
+      this.queuedOperation = this.mergeOperation(this.queuedOperation, operation);
+      return new Promise((resolve) => {
+        this.queuedResolvers.push(resolve);
+      });
+    }
+    return this.start(operation);
+  }
+
+  private start(operation: SyncOperation): Promise<SyncStatusSnapshot> {
     const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
     if (!isOnline) {
       this.state = 'offline';
       this.lastError = 'Device is offline. Changes are saved locally in SQLite.';
-      return this.getSyncStatus();
+      return Promise.resolve(this.getSyncStatus());
     }
 
     this.state = 'syncing';
     this.lastError = null;
+    this.activeOperation = operation;
 
     const run = (async () => {
       try {
@@ -133,7 +159,15 @@ class SyncManager {
           return this.getSyncStatus();
         }
 
-        await work();
+        if (operation === 'pull') {
+          await pullAllFromSupabase();
+        } else if (operation === 'push') {
+          await pushAllPendingToSupabase();
+        } else {
+          await pullAllFromSupabase();
+          await pushAllPendingToSupabase();
+        }
+        this.onDataChangedCallback?.();
         this.state = 'idle';
         this.lastSyncedAt = new Date().toISOString();
         this.lastError = null;
@@ -145,6 +179,8 @@ class SyncManager {
         this.scheduleRetry();
       } finally {
         this.inFlight = null;
+        this.activeOperation = null;
+        this.flushQueued();
       }
 
       return this.getSyncStatus();
@@ -152,6 +188,17 @@ class SyncManager {
 
     this.inFlight = run;
     return run;
+  }
+
+  private flushQueued(): void {
+    if (this.inFlight || !this.queuedOperation) return;
+    const nextOperation = this.queuedOperation;
+    const resolvers = this.queuedResolvers;
+    this.queuedOperation = null;
+    this.queuedResolvers = [];
+    void this.start(nextOperation).then((snapshot) => {
+      resolvers.forEach((resolve) => resolve(snapshot));
+    });
   }
 }
 

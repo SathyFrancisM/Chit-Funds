@@ -1,0 +1,33 @@
+{
+  "skills": {
+    "sql-toolkit": {
+      "commit": "7c133d7e7111f6c0a830c15621a73a7a98901025",
+      "computedHash": "aca79d21bc297a494b927ce2d81223a888d060146eff098efcc30919cbad487c",
+      "skillPath": "skills/devops/sql-toolkit/SKILL.md",
+      "source": "GPTtang/skill-atlas",
+      "sourceType": "github"
+    },
+    "sqlite": {
+      "commit": "746e1e092597f02dd41f5a4023bd7ae26379e546",
+      "computedHash": "4f28a72d8519915054015841c5b7e25854365cc624c051afd083aa585e9a96d1",
+      "skillPath": "skills/sqlite/SKILL.md",
+      "source": "bateau84/skills",
+      "sourceType": "github"
+    },
+    "supabase": {
+      "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+      "computedHash": "2fbff32fd63b7d31585cacf0ed43e5bf8d05dd20d6c0c751d256cb967a00eec1",
+      "skillPath": "skills/supabase/SKILL.md",
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
+    },
+    "supabase-postgres-best-practices": {
+      "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7",
+      "computedHash": "3eb972c2d7c818e544e35cc33ea8d7147d4d78ae08142ef40037b0fbac7a2505",
+      "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -242,7 +242,7 @@ class LocalDatabase {
       notifications, templates, reminderHistory, shuffleWinners, installmentSchedules,
       transactionAllocations, syncMappings, currentUser, preferences] =
       await Promise.all([
-        db.query('SELECT data_json FROM company_profiles ORDER BY rowid'),
+        db.query('SELECT data_json FROM company_profiles ORDER BY rowid DESC'),
         db.query('SELECT data_json FROM user_profiles ORDER BY rowid'),
         db.query('SELECT data_json FROM company_members ORDER BY rowid'),
         db.query('SELECT data_json, installment_amount_paise, pot_amount_paise FROM chit_schemes ORDER BY rowid'),
@@ -307,28 +307,148 @@ class LocalDatabase {
 
   public async persist(snapshot: LocalSnapshot, dirty: Set<LocalCollection>): Promise<void> {
     const db = this.requireConnection();
-    const sets: capSQLiteSet[] = [];
     const dirtyKeys = new Set(dirty);
     const company = snapshot.company as Record<string, unknown> | undefined;
 
     if (!company) throw new Error('Company profile is missing; local records were not saved.');
+    if (dirtyKeys.size === 0) return;
 
+    const desiredUsers = collectionArray(snapshot, 'users');
+    const desiredMembers = collectionArray(snapshot, 'members');
+    const desiredSchemes = collectionArray(snapshot, 'schemes') as unknown as ChitScheme[];
+    const desiredMemberships = collectionArray(snapshot, 'memberships');
+    const desiredTransactions = collectionArray(snapshot, 'transactions') as unknown as FinancialTransaction[];
+    const desiredShuffleWinners = collectionArray(snapshot, 'shuffle_winners');
+    const desiredAuditLogs = collectionArray(snapshot, 'audit_logs');
+    const desiredNotifications = collectionArray(snapshot, 'notifications');
+    const desiredTemplates = collectionArray(snapshot, 'whatsapp_templates');
+    const desiredReminders = collectionArray(snapshot, 'reminder_history');
+    const desiredMappings = collectionArray(snapshot, 'sync_mappings');
+    const rebuildAllocations =
+      dirtyKeys.has('transactions') || dirtyKeys.has('transaction_allocations');
+
+    const scheduleRows: Array<{
+      id: string;
+      chitId: string;
+      installmentNo: number;
+      dueDate: string;
+      expectedMemberPaise: number;
+      expectedPoolPaise: number;
+      dataJson: string;
+    }> = [];
+    if (dirtyKeys.has('schemes')) {
+      desiredSchemes.forEach((chit) => {
+        generateInstallmentSchedule(
+          chit.start_date,
+          chit.duration_months,
+          chit.due_day,
+          chit.monthly_installment_amount,
+          chit.total_seats
+        ).forEach((installment) => {
+          scheduleRows.push({
+            id: `${chit.id}-${installment.installment_no}`,
+            chitId: chit.id,
+            installmentNo: installment.installment_no,
+            dueDate: installment.due_date,
+            expectedMemberPaise: paise(installment.expected_per_member),
+            expectedPoolPaise: paise(installment.expected_total_pool),
+            dataJson: rowJson({ ...installment, chit_id: chit.id }),
+          });
+        });
+      });
+    }
+
+    const existing = new Map<string, string[]>();
+    const loadExistingIds = async (table: string): Promise<void> => {
+      if (existing.has(table)) return;
+      const result = await db.query(`SELECT id FROM ${table}`);
+      existing.set(table, (result.values || []).map((row) => String(row.id)));
+    };
+
+    const lookups: Promise<void>[] = [];
+    if (dirtyKeys.has('company')) lookups.push(loadExistingIds('company_profiles'));
+    if (dirtyKeys.has('users')) lookups.push(loadExistingIds('user_profiles'));
+    if (dirtyKeys.has('members')) lookups.push(loadExistingIds('company_members'));
+    if (dirtyKeys.has('schemes')) {
+      lookups.push(loadExistingIds('chit_schemes'));
+      lookups.push(loadExistingIds('installment_schedules'));
+    }
+    if (dirtyKeys.has('memberships')) lookups.push(loadExistingIds('chit_memberships'));
+    if (dirtyKeys.has('transactions')) lookups.push(loadExistingIds('financial_transactions'));
+    if (dirtyKeys.has('shuffle_winners')) lookups.push(loadExistingIds('shuffle_winners'));
+    if (dirtyKeys.has('audit_logs')) lookups.push(loadExistingIds('audit_logs'));
+    if (dirtyKeys.has('notifications')) lookups.push(loadExistingIds('notifications'));
+    if (dirtyKeys.has('whatsapp_templates')) lookups.push(loadExistingIds('whatsapp_templates'));
+    if (dirtyKeys.has('reminder_history')) lookups.push(loadExistingIds('reminder_history'));
+    await Promise.all(lookups);
+
+    const deletes: capSQLiteSet[] = [];
+    const upserts: capSQLiteSet[] = [];
+
+    const pruneMissing = (table: string, desiredRows: Record<string, unknown>[]) => {
+      const desiredIds = new Set(desiredRows.map((row) => String(row.id)));
+      const removedIds = (existing.get(table) || []).filter((id) => !desiredIds.has(id));
+      this.addDeleteByIdStatements(deletes, table, removedIds);
+    };
+
+    // FK-safe deletion order: children before parents.
+    if (dirtyKeys.has('notifications')) {
+      pruneMissing('notifications', desiredNotifications);
+    }
+    if (dirtyKeys.has('shuffle_winners')) {
+      pruneMissing('shuffle_winners', desiredShuffleWinners);
+    }
+    if (rebuildAllocations) {
+      deletes.push({ statement: 'DELETE FROM transaction_allocations', values: [] });
+    }
+    if (dirtyKeys.has('transactions')) {
+      pruneMissing('financial_transactions', desiredTransactions as unknown as Record<string, unknown>[]);
+    }
+    if (dirtyKeys.has('schemes')) {
+      pruneMissing('installment_schedules', scheduleRows);
+    }
+    if (dirtyKeys.has('memberships')) {
+      pruneMissing('chit_memberships', desiredMemberships);
+    }
+    if (dirtyKeys.has('schemes')) {
+      pruneMissing('chit_schemes', desiredSchemes as unknown as Record<string, unknown>[]);
+    }
+    if (dirtyKeys.has('members')) {
+      pruneMissing('company_members', desiredMembers);
+    }
+    if (dirtyKeys.has('users')) {
+      pruneMissing('user_profiles', desiredUsers);
+    }
+    if (dirtyKeys.has('audit_logs')) {
+      pruneMissing('audit_logs', desiredAuditLogs);
+    }
+    if (dirtyKeys.has('whatsapp_templates')) {
+      pruneMissing('whatsapp_templates', desiredTemplates);
+    }
+    if (dirtyKeys.has('reminder_history')) {
+      pruneMissing('reminder_history', desiredReminders);
+    }
+    if (dirtyKeys.has('sync_mappings')) {
+      deletes.push({ statement: 'DELETE FROM sync_mappings', values: [] });
+    }
+
+    // Parent-before-child upsert order.
     if (dirtyKeys.has('company')) {
-      sets.push({
+      upserts.push({
         statement: `INSERT INTO company_profiles(id,data_json) VALUES(?,?)
           ON CONFLICT(id) DO UPDATE SET data_json=excluded.data_json`,
         values: [company.id, rowJson(company)],
       });
     }
     if (dirtyKeys.has('users')) {
-      collectionArray(snapshot, 'users').forEach((row) => sets.push({
+      desiredUsers.forEach((row) => upserts.push({
         statement: `INSERT INTO user_profiles(id,company_id,data_json) VALUES(?,?,?)
           ON CONFLICT(id) DO UPDATE SET company_id=excluded.company_id,data_json=excluded.data_json`,
         values: [row.id, row.company_id, rowJson(row)],
       }));
     }
     if (dirtyKeys.has('members')) {
-      collectionArray(snapshot, 'members').forEach((row) => sets.push({
+      desiredMembers.forEach((row) => upserts.push({
         statement: `INSERT INTO company_members(id,company_id,phone_normalized,data_json) VALUES(?,?,?,?)
           ON CONFLICT(id) DO UPDATE SET company_id=excluded.company_id,
           phone_normalized=excluded.phone_normalized,data_json=excluded.data_json`,
@@ -336,8 +456,7 @@ class LocalDatabase {
       }));
     }
     if (dirtyKeys.has('schemes')) {
-      const schemes = collectionArray(snapshot, 'schemes') as unknown as ChitScheme[];
-      schemes.forEach((row) => sets.push({
+      desiredSchemes.forEach((row) => upserts.push({
         statement: `INSERT INTO chit_schemes(id,company_id,scheme_code,installment_amount_paise,pot_amount_paise,data_json)
           VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET company_id=excluded.company_id,
           scheme_code=excluded.scheme_code,installment_amount_paise=excluded.installment_amount_paise,
@@ -347,83 +466,55 @@ class LocalDatabase {
           paise(row.total_pot_amount), rowJson(row),
         ],
       }));
-      sets.push({
-        statement: 'DELETE FROM installment_schedules WHERE chit_id NOT IN (SELECT id FROM chit_schemes)',
-        values: [],
-      });
-      schemes.forEach((chit) => {
-        generateInstallmentSchedule(
-          chit.start_date,
-          chit.duration_months,
-          chit.due_day,
-          chit.monthly_installment_amount,
-          chit.total_seats
-        ).forEach((installment) => sets.push({
-          statement: `INSERT INTO installment_schedules(id,chit_id,installment_no,due_date,expected_member_paise,expected_pool_paise,data_json)
-            VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET due_date=excluded.due_date,
-            expected_member_paise=excluded.expected_member_paise,
-            expected_pool_paise=excluded.expected_pool_paise,data_json=excluded.data_json`,
-          values: [
-            `${chit.id}-${installment.installment_no}`,
-            chit.id,
-            installment.installment_no,
-            installment.due_date,
-            paise(installment.expected_per_member),
-            paise(installment.expected_total_pool),
-            rowJson({ ...installment, chit_id: chit.id }),
-          ],
-        }));
-      });
-      this.addPruneStatement(
-        sets,
-        'installment_schedules',
-        schemes.flatMap((chit) =>
-          generateInstallmentSchedule(
-            chit.start_date,
-            chit.duration_months,
-            chit.due_day,
-            chit.monthly_installment_amount,
-            chit.total_seats
-          ).map((installment) => ({
-            id: `${chit.id}-${installment.installment_no}`,
-          }))
-        )
-      );
     }
     if (dirtyKeys.has('memberships')) {
-      collectionArray(snapshot, 'memberships').forEach((row) => sets.push({
+      desiredMemberships.forEach((row) => upserts.push({
         statement: `INSERT INTO chit_memberships(id,chit_id,member_id,expected_monthly_paise,data_json)
           VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET chit_id=excluded.chit_id,
           member_id=excluded.member_id,expected_monthly_paise=excluded.expected_monthly_paise,
           data_json=excluded.data_json`,
         values: [row.id, row.chit_id, row.member_id, paise(row.expected_monthly_contribution), rowJson(row)],
       }));
-      this.addPruneStatement(sets, 'chit_memberships', collectionArray(snapshot, 'memberships'));
+    }
+    if (dirtyKeys.has('schemes')) {
+      scheduleRows.forEach((row) => upserts.push({
+        statement: `INSERT INTO installment_schedules(id,chit_id,installment_no,due_date,expected_member_paise,expected_pool_paise,data_json)
+          VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET due_date=excluded.due_date,
+          expected_member_paise=excluded.expected_member_paise,
+          expected_pool_paise=excluded.expected_pool_paise,data_json=excluded.data_json`,
+        values: [
+          row.id,
+          row.chitId,
+          row.installmentNo,
+          row.dueDate,
+          row.expectedMemberPaise,
+          row.expectedPoolPaise,
+          row.dataJson,
+        ],
+      }));
     }
     if (dirtyKeys.has('transactions')) {
-      collectionArray(snapshot, 'transactions').forEach((row) => {
-        const transaction = row as unknown as FinancialTransaction;
-        sets.push({
-          statement: 'DELETE FROM transaction_allocations WHERE transaction_id=?',
-          values: [transaction.id],
-        });
-        sets.push({
-          statement: `INSERT INTO financial_transactions(id,company_id,chit_id,member_id,transaction_type,
-            payment_method,amount_paise,receipt_no,installment_no,transaction_date,is_reversed,data_json)
-            VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET member_id=excluded.member_id,
-            transaction_type=excluded.transaction_type,payment_method=excluded.payment_method,
-            amount_paise=excluded.amount_paise,receipt_no=excluded.receipt_no,
-            installment_no=excluded.installment_no,transaction_date=excluded.transaction_date,
-            is_reversed=excluded.is_reversed,data_json=excluded.data_json`,
-          values: [
-            transaction.id, transaction.company_id, transaction.chit_id, transaction.member_id || null,
-            transaction.transaction_type, transaction.payment_method, paise(transaction.amount),
-            transaction.receipt_no, transaction.installment_no || null, transaction.transaction_date,
-            transaction.is_reversed ? 1 : 0, rowJson(transaction),
-          ],
-        });
+      desiredTransactions.forEach((transaction) => upserts.push({
+        statement: `INSERT INTO financial_transactions(id,company_id,chit_id,member_id,transaction_type,
+          payment_method,amount_paise,receipt_no,installment_no,transaction_date,is_reversed,data_json)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET company_id=excluded.company_id,
+          chit_id=excluded.chit_id,member_id=excluded.member_id,
+          transaction_type=excluded.transaction_type,payment_method=excluded.payment_method,
+          amount_paise=excluded.amount_paise,receipt_no=excluded.receipt_no,
+          installment_no=excluded.installment_no,transaction_date=excluded.transaction_date,
+          is_reversed=excluded.is_reversed,data_json=excluded.data_json`,
+        values: [
+          transaction.id, transaction.company_id, transaction.chit_id, transaction.member_id || null,
+          transaction.transaction_type, transaction.payment_method, paise(transaction.amount),
+          transaction.receipt_no, transaction.installment_no || null, transaction.transaction_date,
+          transaction.is_reversed ? 1 : 0, rowJson(transaction),
+        ],
+      }));
+    }
+    if (rebuildAllocations) {
+      desiredTransactions.forEach((transaction) => {
         if (transaction.transaction_type === 'collection' && transaction.installment_no) {
-          sets.push({
+          upserts.push({
             statement: `INSERT INTO transaction_allocations(id,transaction_id,installment_no,amount_paise)
               VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET
               installment_no=excluded.installment_no,amount_paise=excluded.amount_paise`,
@@ -434,16 +525,11 @@ class LocalDatabase {
               paise(transaction.amount),
             ],
           });
-        } else if (transaction.transaction_type !== 'collection') {
-          sets.push({
-            statement: 'DELETE FROM transaction_allocations WHERE transaction_id=?',
-            values: [transaction.id],
-          });
         }
       });
     }
     if (dirtyKeys.has('shuffle_winners')) {
-      collectionArray(snapshot, 'shuffle_winners').forEach((row) => sets.push({
+      desiredShuffleWinners.forEach((row) => upserts.push({
         statement: `INSERT INTO shuffle_winners(id,chit_id,membership_id,member_id,shuffled_date,prize_amount_paise,data_json)
           VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET chit_id=excluded.chit_id,
           membership_id=excluded.membership_id,member_id=excluded.member_id,
@@ -454,35 +540,34 @@ class LocalDatabase {
           row.prize_amount === undefined ? null : paise(row.prize_amount), rowJson(row),
         ],
       }));
-      this.addPruneStatement(sets, 'shuffle_winners', collectionArray(snapshot, 'shuffle_winners'));
     }
     if (dirtyKeys.has('audit_logs')) {
-      collectionArray(snapshot, 'audit_logs').forEach((row) => sets.push({
+      desiredAuditLogs.forEach((row) => upserts.push({
         statement: `INSERT INTO audit_logs(id,company_id,data_json) VALUES(?,?,?)
-          ON CONFLICT(id) DO UPDATE SET data_json=excluded.data_json`,
+          ON CONFLICT(id) DO UPDATE SET company_id=excluded.company_id,data_json=excluded.data_json`,
         values: [row.id, row.company_id, rowJson(row)],
       }));
     }
     if (dirtyKeys.has('notifications')) {
-      collectionArray(snapshot, 'notifications').forEach((row) => sets.push({
+      desiredNotifications.forEach((row) => upserts.push({
         statement: `INSERT INTO notifications(id,company_id,chit_id,member_id,data_json) VALUES(?,?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET data_json=excluded.data_json`,
+          ON CONFLICT(id) DO UPDATE SET company_id=excluded.company_id,chit_id=excluded.chit_id,
+          member_id=excluded.member_id,data_json=excluded.data_json`,
         values: [row.id, row.company_id, row.chit_id || null, row.member_id || null, rowJson(row)],
       }));
-      this.addPruneStatement(sets, 'notifications', collectionArray(snapshot, 'notifications'));
     }
     if (dirtyKeys.has('whatsapp_templates')) {
-      collectionArray(snapshot, 'whatsapp_templates').forEach((row) => sets.push({
+      desiredTemplates.forEach((row) => upserts.push({
         statement: `INSERT INTO whatsapp_templates(id,data_json) VALUES(?,?)
           ON CONFLICT(id) DO UPDATE SET data_json=excluded.data_json`,
         values: [row.id, rowJson(row)],
       }));
-      this.addPruneStatement(sets, 'whatsapp_templates', collectionArray(snapshot, 'whatsapp_templates'));
     }
     if (dirtyKeys.has('reminder_history')) {
-      collectionArray(snapshot, 'reminder_history').forEach((row) => sets.push({
+      desiredReminders.forEach((row) => upserts.push({
         statement: `INSERT INTO reminder_history(id,member_id,chit_id,data_json) VALUES(?,?,?,?)
-          ON CONFLICT(id) DO UPDATE SET data_json=excluded.data_json`,
+          ON CONFLICT(id) DO UPDATE SET member_id=excluded.member_id,chit_id=excluded.chit_id,
+          data_json=excluded.data_json`,
         values: [
           row.id,
           row.recipientMemberId || null,
@@ -490,10 +575,9 @@ class LocalDatabase {
           rowJson(row),
         ],
       }));
-      this.addPruneStatement(sets, 'reminder_history', collectionArray(snapshot, 'reminder_history'));
     }
     if (dirtyKeys.has('current_user')) {
-      sets.push({
+      upserts.push({
         statement: `INSERT INTO app_preferences(key,value_json) VALUES('current_user',?)
           ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json`,
         values: [rowJson(snapshot.current_user)],
@@ -501,16 +585,14 @@ class LocalDatabase {
     }
     if (dirtyKeys.has('preferences')) {
       const prefs = (snapshot.preferences || {}) as Record<string, unknown>;
-      Object.entries(prefs).forEach(([key, value]) => sets.push({
+      Object.entries(prefs).forEach(([key, value]) => upserts.push({
         statement: `INSERT INTO app_preferences(key,value_json) VALUES(?,?)
           ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json`,
         values: [key, rowJson(value)],
       }));
     }
     if (dirtyKeys.has('sync_mappings')) {
-      const mappings = collectionArray(snapshot, 'sync_mappings');
-      sets.push({ statement: 'DELETE FROM sync_mappings', values: [] });
-      mappings.forEach((row) => sets.push({
+      desiredMappings.forEach((row) => upserts.push({
         statement: `INSERT INTO sync_mappings(entity_type,local_id,cloud_id,sync_status,last_synced_at,last_error)
           VALUES(?,?,?,?,?,?)`,
         values: [
@@ -522,6 +604,17 @@ class LocalDatabase {
           row.last_error ?? null,
         ],
       }));
+    }
+
+    const sets: capSQLiteSet[] = [...deletes, ...upserts];
+
+    // Remove any previously stored company row whose ID was migrated to the cloud ID.
+    // This must happen after dependent rows are upserted with the new company_id.
+    if (dirtyKeys.has('company')) {
+      const oldCompanyIds = (existing.get('company_profiles') || []).filter(
+        (id) => id !== String(company.id)
+      );
+      this.addDeleteByIdStatements(sets, 'company_profiles', oldCompanyIds);
     }
 
     if (sets.length === 0) return;
@@ -547,26 +640,20 @@ class LocalDatabase {
     return String(result.values?.[0]?.value || '') === '1';
   }
 
-  private addPruneStatement(
+  private addDeleteByIdStatements(
     sets: capSQLiteSet[],
-    table:
-      | 'whatsapp_templates'
-      | 'reminder_history'
-      | 'installment_schedules'
-      | 'chit_memberships'
-      | 'shuffle_winners'
-      | 'notifications',
-    rows: Record<string, unknown>[]
+    table: string,
+    ids: string[]
   ): void {
-    if (rows.length === 0) {
-      sets.push({ statement: `DELETE FROM ${table}`, values: [] });
-      return;
+    // Keep parameter counts well below SQLite's bound-variable limit.
+    const chunkSize = 200;
+    for (let index = 0; index < ids.length; index += chunkSize) {
+      const chunk = ids.slice(index, index + chunkSize);
+      sets.push({
+        statement: `DELETE FROM ${table} WHERE id IN (${chunk.map(() => '?').join(',')})`,
+        values: chunk,
+      });
     }
-    const ids = rows.map((row) => row.id);
-    sets.push({
-      statement: `DELETE FROM ${table} WHERE id NOT IN (${ids.map(() => '?').join(',')})`,
-      values: ids,
-    });
   }
 
   private requireConnection(): SQLiteDBConnection {

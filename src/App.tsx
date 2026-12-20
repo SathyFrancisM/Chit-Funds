@@ -14,7 +14,7 @@ import { ReversalModal } from './components/payments/ReversalModal';
 import { AddCashbookEntryModal } from './components/cashbook/AddCashbookEntryModal';
 import { NotificationDrawer } from './components/reminders/NotificationDrawer';
 import { storageService } from './services/storage';
-import { deleteChitCompletely } from './services/supabaseSync';
+import { deleteChitCompletely, deleteMembershipCompletely } from './services/supabaseSync';
 import { supabase } from './lib/supabase';
 import { syncManager } from './services/syncManager';
 import { resolveSupabaseAuthState, SupabaseAuthContext } from './services/supabaseauth';
@@ -271,6 +271,7 @@ export function App() {
     reloadData();
     setAuthError('');
     setAuthStatus('authenticated');
+    void syncManager.sync();
   }, [reloadData]);
 
   const handleLogout = useCallback(async () => {
@@ -367,8 +368,8 @@ export function App() {
     window.setTimeout(() => setDeleteSuccessNotice(''), 4000);
   };
 
-  const handleUnassignMemberSeat = (membershipId: string) => {
-    storageService.unassignMembership(membershipId);
+  const handleUnassignMemberSeat = async (membershipId: string): Promise<void> => {
+    await deleteMembershipCompletely(membershipId);
     reloadData();
   };
 

@@ -176,8 +176,67 @@ class StorageService {
     snapshot.whatsapp_templates = snapshot.whatsapp_templates || DEFAULT_WHATSAPP_TEMPLATES;
     snapshot.reminder_history = snapshot.reminder_history || [];
     snapshot.shuffle_winners = snapshot.shuffle_winners || [];
+    snapshot.transaction_allocations = snapshot.transaction_allocations || [];
     snapshot.preferences = snapshot.preferences || {};
     snapshot.sync_mappings = snapshot.sync_mappings || [];
+
+    // Clean up stale rows left behind by older SQLite persistence versions where a
+    // locally deleted chit could survive a reload without its sync mapping.
+    const deletedSchemeIds = new Set(
+      (snapshot.audit_logs as AuditLog[])
+        .filter((log) => log.action === 'DELETE_SCHEME' && log.entity_type === 'chit_scheme')
+        .map((log) => log.entity_id)
+    );
+    if (deletedSchemeIds.size > 0) {
+      const schemesToRemove = (snapshot.schemes as ChitScheme[]).filter((scheme) =>
+        deletedSchemeIds.has(scheme.id)
+      );
+      if (schemesToRemove.length > 0) {
+        const removedSchemeIds = new Set(schemesToRemove.map((scheme) => scheme.id));
+        const removedMembershipIds = new Set(
+          (snapshot.memberships as ChitMembership[])
+            .filter((membership) => removedSchemeIds.has(membership.chit_id))
+            .map((membership) => membership.id)
+        );
+        const removedTransactionIds = new Set(
+          (snapshot.transactions as FinancialTransaction[])
+            .filter((transaction) => removedSchemeIds.has(transaction.chit_id))
+            .map((transaction) => transaction.id)
+        );
+        const removedNotificationIds = new Set(
+          (snapshot.notifications as NotificationItem[])
+            .filter((notification) => notification.chit_id && removedSchemeIds.has(notification.chit_id))
+            .map((notification) => notification.id)
+        );
+        snapshot.schemes = (snapshot.schemes as ChitScheme[]).filter(
+          (scheme) => !removedSchemeIds.has(scheme.id)
+        );
+        snapshot.memberships = (snapshot.memberships as ChitMembership[]).filter(
+          (membership) => !removedSchemeIds.has(membership.chit_id)
+        );
+        snapshot.transactions = (snapshot.transactions as FinancialTransaction[]).filter(
+          (transaction) => !removedSchemeIds.has(transaction.chit_id)
+        );
+        snapshot.notifications = (snapshot.notifications as NotificationItem[]).filter(
+          (notification) => !notification.chit_id || !removedSchemeIds.has(notification.chit_id)
+        );
+        snapshot.shuffle_winners = (snapshot.shuffle_winners as ChitShuffleWinner[]).filter(
+          (winner) => !removedSchemeIds.has(winner.chit_id)
+        );
+        snapshot.reminder_history = (snapshot.reminder_history as ReminderHistoryItem[]).filter(
+          (item) => !item.schemeId || !removedSchemeIds.has(item.schemeId)
+        );
+        snapshot.sync_mappings = (snapshot.sync_mappings as SyncMappingRecord[]).filter((mapping) => {
+          if (mapping.entity_type === 'chit_scheme') return !removedSchemeIds.has(mapping.local_id);
+          if (mapping.entity_type === 'chit_membership') return !removedMembershipIds.has(mapping.local_id);
+          if (mapping.entity_type === 'financial_transaction') {
+            return !removedTransactionIds.has(mapping.local_id);
+          }
+          if (mapping.entity_type === 'notification') return !removedNotificationIds.has(mapping.local_id);
+          return true;
+        });
+      }
+    }
 
     COLLECTIONS.forEach((collection) => {
       this.state.set(collection, snapshot[collection]);
@@ -338,6 +397,9 @@ class StorageService {
       this.set('notifications', notifications);
     }
 
+    if (oldCompanyId && oldCompanyId !== next.id) {
+      this.removeSyncMapping('company_profile', oldCompanyId);
+    }
     this.upsertSyncMapping({
       entity_type: 'company_profile',
       local_id: next.id,
@@ -425,6 +487,19 @@ class StorageService {
       sync_status: 'failed',
       last_synced_at: existing?.last_synced_at,
       last_error: error,
+    });
+  }
+
+  public linkEntityCloudId(entityType: SyncEntityType, localId: string, cloudId: string): void {
+    const existing = this.getSyncMapping(entityType, localId);
+    if (!existing) {
+      this.markEntitySynced(entityType, localId, cloudId);
+      return;
+    }
+    if (existing.cloud_id === cloudId) return;
+    this.upsertSyncMapping({
+      ...existing,
+      cloud_id: cloudId,
     });
   }
 
@@ -885,7 +960,7 @@ class StorageService {
     );
   }
 
-  public unassignMembership(membershipId: string): void {
+  public assertMembershipCanBeUnassigned(membershipId: string): ChitMembership {
     const memberships = this.getMemberships();
     const target = memberships.find((m) => m.id === membershipId);
     if (!target) throw new Error('Membership record not found');
@@ -903,8 +978,14 @@ class StorageService {
       );
     }
 
-    const filtered = memberships.filter((m) => m.id !== membershipId);
+    return target;
+  }
+
+  public unassignMembership(membershipId: string): void {
+    const target = this.assertMembershipCanBeUnassigned(membershipId);
+    const filtered = this.getMemberships().filter((m) => m.id !== membershipId);
     this.set('memberships', filtered);
+    this.removeSyncMapping('chit_membership', membershipId);
     this.logAudit(
       'UNASSIGN_MEMBER_SEAT',
       'chit_membership',

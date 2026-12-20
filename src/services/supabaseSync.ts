@@ -50,9 +50,7 @@ async function getAuthenticatedCompanyId(): Promise<{ userId: string; companyId:
 
 function resolveCloudId(entityType: SyncEntityType, localId: string): string | null {
   const mapping = storageService.getSyncMapping(entityType, localId);
-  if (mapping?.cloud_id) return mapping.cloud_id;
-  if (isUuid(localId)) return localId;
-  return null;
+  return mapping?.cloud_id || null;
 }
 
 function resolveLocalId(entityType: SyncEntityType, cloudId: string): string {
@@ -64,6 +62,14 @@ function isCloudNewer(cloudUpdatedAt?: string, localUpdatedAt?: string): boolean
   if (!cloudUpdatedAt) return false;
   if (!localUpdatedAt) return true;
   return Date.parse(cloudUpdatedAt) > Date.parse(localUpdatedAt);
+}
+
+function isUniqueConflict(error: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === '23505' ||
+    /duplicate key|unique constraint/i.test(error.message || '')
+  );
 }
 
 // ============================================================================
@@ -92,45 +98,51 @@ export async function pullMembersFromSupabase(): Promise<void> {
 // ============================================================================
 // Company & Users Sync (No duplicate audit logs on login)
 // ============================================================================
+export async function pushCompanyProfileToSupabase(companyId: string): Promise<void> {
+  const localCompany = storageService.getCompanyProfile();
+  const companyMapping = storageService.getSyncMapping('company_profile', localCompany.id);
+  if (!companyMapping || companyMapping.sync_status === 'synced') return;
+  if (localCompany.id !== companyId) return;
+
+  const { error: updateError } = await supabase
+    .from('company_profiles')
+    .update({
+      name: localCompany.name,
+      registration_no: localCompany.registration_no,
+      phone: localCompany.phone,
+      email: localCompany.email,
+      address: localCompany.address,
+      currency: localCompany.currency,
+      currency_symbol: localCompany.currency_symbol,
+      receipt_prefix: localCompany.receipt_prefix,
+      timezone: localCompany.timezone,
+    })
+    .eq('id', companyId);
+
+  if (updateError) {
+    storageService.markEntityFailed('company_profile', localCompany.id, updateError.message);
+  } else {
+    storageService.markEntitySynced('company_profile', localCompany.id, companyId);
+  }
+}
+
 export async function syncCompanyFromSupabase(): Promise<CompanyProfile> {
   const { companyId } = await getAuthenticatedCompanyId();
 
-  // Push pending local company profile edits first if any
-  const localCompany = storageService.getCompanyProfile();
-  const companyMapping = storageService.getSyncMapping('company_profile', localCompany.id);
-  if (companyMapping?.sync_status === 'pending' && localCompany.id === companyId) {
-    const { error: updateError } = await supabase
-      .from('company_profiles')
-      .update({
-        name: localCompany.name,
-        registration_no: localCompany.registration_no,
-        phone: localCompany.phone,
-        email: localCompany.email,
-        address: localCompany.address,
-        currency: localCompany.currency,
-        currency_symbol: localCompany.currency_symbol,
-        receipt_prefix: localCompany.receipt_prefix,
-        timezone: localCompany.timezone,
-      })
-      .eq('id', companyId);
-
-    if (updateError) {
-      storageService.markEntityFailed('company_profile', localCompany.id, updateError.message);
-    } else {
-      storageService.markEntitySynced('company_profile', localCompany.id, companyId);
-    }
-  }
+  // Push pending/failed local company profile edits first if any
+  await pushCompanyProfileToSupabase(companyId);
 
   const { data: company, error: companyError } = await supabase
     .from('company_profiles')
     .select('*')
     .eq('id', companyId)
-    .single();
+    .maybeSingle();
 
-  if (companyError || !company) {
-    throw new Error(
-      `Could not load company profile: ${companyError?.message || 'Company not found'}`
-    );
+  if (companyError) {
+    throw new Error(`Could not load company profile: ${companyError.message}`);
+  }
+  if (!company) {
+    throw new Error('Could not load company profile: Company not found');
   }
 
   const syncedCompany = storageService.syncCompanyProfileFromCloud(company as CompanyProfile);
@@ -157,85 +169,126 @@ export async function pushMembersToSupabase(companyId: string): Promise<void> {
 
   for (const member of localMembers) {
     const mapping = storageService.getSyncMapping('company_member', member.id);
-    const needsPush = !mapping || mapping.sync_status !== 'synced';
+    const needsPush = !mapping || mapping.sync_status !== 'synced' || !mapping.cloud_id;
     if (!needsPush) continue;
 
     const normalizedPhone = member.phone_normalized || normalizePhoneNumber(member.phone);
-    const existingCloudId = mapping?.cloud_id || (isUuid(member.id) ? member.id : null);
+    const knownCloudId = mapping?.cloud_id || (isUuid(member.id) ? member.id : null);
+    const memberPayload = {
+      full_name: member.full_name,
+      phone: member.phone,
+      phone_normalized: normalizedPhone,
+      email: member.email || null,
+      address: member.address || null,
+      notes: member.notes || null,
+      kyc_status: member.kyc_status,
+      updated_at: member.updated_at || new Date().toISOString(),
+    };
 
     try {
-      if (existingCloudId) {
-        const { data, error } = await supabase
-          .from('company_members')
-          .update({
-            full_name: member.full_name,
-            phone: member.phone,
-            phone_normalized: normalizedPhone,
-            email: member.email || null,
-            address: member.address || null,
-            notes: member.notes || null,
-            kyc_status: member.kyc_status,
-            updated_at: member.updated_at || new Date().toISOString(),
-          })
-          .eq('id', existingCloudId)
-          .eq('company_id', companyId)
-          .select('id')
-          .maybeSingle();
-
-        if (error) throw new Error(error.message);
-        if (data) {
-          storageService.markEntitySynced('company_member', member.id, data.id);
-        }
-      } else {
-        // Deduplicate by (company_id, phone_normalized) before inserting
-        const { data: existingByPhone, error: lookupError } = await supabase
+      if (knownCloudId) {
+        const { data: existingCloudMember, error: lookupByIdError } = await supabase
           .from('company_members')
           .select('id, updated_at')
+          .eq('id', knownCloudId)
           .eq('company_id', companyId)
-          .eq('phone_normalized', normalizedPhone)
           .maybeSingle();
 
-        if (lookupError) throw new Error(lookupError.message);
+        if (lookupByIdError) throw new Error(lookupByIdError.message);
 
-        if (existingByPhone) {
-          if (isCloudNewer(member.updated_at, existingByPhone.updated_at)) {
-            await supabase
-              .from('company_members')
-              .update({
-                full_name: member.full_name,
-                phone: member.phone,
-                email: member.email || null,
-                address: member.address || null,
-                notes: member.notes || null,
-                kyc_status: member.kyc_status,
-                updated_at: member.updated_at,
-              })
-              .eq('id', existingByPhone.id)
-              .eq('company_id', companyId);
+        if (existingCloudMember) {
+          if (isCloudNewer(existingCloudMember.updated_at, member.updated_at)) {
+            storageService.markEntityFailed(
+              'company_member',
+              member.id,
+              'Cloud member has newer changes; waiting for pull to reconcile.'
+            );
+            continue;
           }
-          storageService.markEntitySynced('company_member', member.id, existingByPhone.id);
-        } else {
-          const { data: inserted, error: insertError } = await supabase
+          const { data, error } = await supabase
             .from('company_members')
-            .insert({
-              company_id: companyId,
+            .update(memberPayload)
+            .eq('id', existingCloudMember.id)
+            .eq('company_id', companyId)
+            .select('id')
+            .maybeSingle();
+
+          if (error) throw new Error(error.message);
+          if (!data?.id) throw new Error('Company member update did not return the updated row.');
+          storageService.markEntitySynced('company_member', member.id, data.id);
+          continue;
+        }
+        if (mapping?.cloud_id) {
+          // A previously synced member disappeared in the cloud; do not recreate it from a stale edit.
+          storageService.markEntityFailed(
+            'company_member',
+            member.id,
+            'Company member no longer exists in Supabase.'
+          );
+          continue;
+        }
+      }
+
+      // Deduplicate by (company_id, phone_normalized) before inserting
+      const { data: existingByPhone, error: lookupError } = await supabase
+        .from('company_members')
+        .select('id, updated_at')
+        .eq('company_id', companyId)
+        .eq('phone_normalized', normalizedPhone)
+        .maybeSingle();
+
+      if (lookupError) throw new Error(lookupError.message);
+
+      if (existingByPhone) {
+        if (!isCloudNewer(existingByPhone.updated_at, member.updated_at)) {
+          const { error: updateError } = await supabase
+            .from('company_members')
+            .update({
               full_name: member.full_name,
               phone: member.phone,
-              phone_normalized: normalizedPhone,
               email: member.email || null,
               address: member.address || null,
               notes: member.notes || null,
-              kyc_status: member.kyc_status || 'verified',
-              created_at: member.created_at || new Date().toISOString(),
+              kyc_status: member.kyc_status,
               updated_at: member.updated_at || new Date().toISOString(),
             })
-            .select('id')
-            .single();
-
-          if (insertError) throw new Error(insertError.message);
-          storageService.markEntitySynced('company_member', member.id, inserted.id);
+            .eq('id', existingByPhone.id)
+            .eq('company_id', companyId);
+          if (updateError) throw new Error(updateError.message);
         }
+        storageService.markEntitySynced('company_member', member.id, existingByPhone.id);
+        continue;
       }
+
+      const { data: inserted, error: insertError } = await supabase
+        .from('company_members')
+        .insert({
+          company_id: companyId,
+          ...memberPayload,
+          kyc_status: member.kyc_status || 'verified',
+          created_at: member.created_at || new Date().toISOString(),
+        })
+        .select('id')
+        .single();
+
+      if (insertError) {
+        if (isUniqueConflict(insertError)) {
+          const { data: conflictRow, error: conflictLookupError } = await supabase
+            .from('company_members')
+            .select('id')
+            .eq('company_id', companyId)
+            .eq('phone_normalized', normalizedPhone)
+            .maybeSingle();
+          if (conflictLookupError) throw new Error(conflictLookupError.message);
+          if (conflictRow?.id) {
+            storageService.markEntitySynced('company_member', member.id, conflictRow.id);
+            continue;
+          }
+        }
+        throw new Error(insertError.message);
+      }
+      if (!inserted?.id) throw new Error('Company member insert did not return an ID.');
+      storageService.markEntitySynced('company_member', member.id, inserted.id);
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Failed to sync member';
       storageService.markEntityFailed('company_member', member.id, msg);
@@ -255,8 +308,36 @@ export async function pullMembersAndMerge(companyId: string): Promise<void> {
   }
 
   const localMembers = [...storageService.getMembers()];
+  const cloudMemberIds = new Set((cloudMembers || []).map((row) => String(row.id)));
+  const referencedMemberIds = new Set<string>([
+    ...storageService.getMemberships().map((membership) => membership.member_id),
+    ...storageService
+      .getTransactions()
+      .filter((transaction) => Boolean(transaction.member_id))
+      .map((transaction) => String(transaction.member_id)),
+    ...storageService
+      .getNotifications()
+      .filter((notification) => Boolean(notification.member_id))
+      .map((notification) => String(notification.member_id)),
+    ...storageService.getShuffleWinners().map((winner) => winner.member_id),
+  ]);
   const byId = new Map(localMembers.map((m) => [m.id, m]));
   const byPhone = new Map(localMembers.map((m) => [m.phone_normalized, m]));
+
+  // Remove cached synced members that were deleted in the cloud. Keep pending local
+  // records and any member still referenced by local history so SQLite FKs stay valid.
+  for (const localMember of localMembers) {
+    const mapping = storageService.getSyncMapping('company_member', localMember.id);
+    if (
+      mapping?.cloud_id &&
+      !cloudMemberIds.has(mapping.cloud_id) &&
+      !referencedMemberIds.has(localMember.id)
+    ) {
+      byId.delete(localMember.id);
+      byPhone.delete(localMember.phone_normalized);
+      storageService.removeSyncMapping('company_member', localMember.id);
+    }
+  }
 
   for (const row of cloudMembers || []) {
     const cloudMember: CompanyMember = {
@@ -281,7 +362,7 @@ export async function pullMembersAndMerge(companyId: string): Promise<void> {
 
     if (existingLocal) {
       const mapping = storageService.getSyncMapping('company_member', existingLocal.id);
-      const isLocalPending = mapping && mapping.sync_status !== 'synced';
+      const isLocalPending = Boolean(mapping && mapping.sync_status !== 'synced');
       const cloudWins = !isLocalPending || isCloudNewer(cloudMember.updated_at, existingLocal.updated_at);
 
       if (cloudWins) {
@@ -292,9 +373,11 @@ export async function pullMembersAndMerge(companyId: string): Promise<void> {
         };
         byId.set(existingLocal.id, merged);
         byPhone.set(merged.phone_normalized, merged);
+        storageService.markEntitySynced('company_member', existingLocal.id, cloudMember.id);
+      } else {
+        // Preserve the pending/failed local edit and keep its sync status so push will send it.
+        storageService.linkEntityCloudId('company_member', existingLocal.id, cloudMember.id);
       }
-
-      storageService.markEntitySynced('company_member', existingLocal.id, cloudMember.id);
     } else {
       byId.set(cloudMember.id, cloudMember);
       byPhone.set(cloudMember.phone_normalized, cloudMember);
@@ -319,10 +402,10 @@ export async function pushSchemesToSupabase(companyId: string): Promise<void> {
       !mapping.cloud_id;
     if (!needsPush) continue;
 
-    const existingCloudId = mapping?.cloud_id || (isUuid(scheme.id) ? scheme.id : null);
+    const knownCloudId = mapping?.cloud_id || (isUuid(scheme.id) ? scheme.id : null);
 
     try {
-      let cloudSchemeId = existingCloudId;
+      let cloudSchemeId: string | null = null;
       const payload = {
         company_id: companyId,
         name: scheme.name,
@@ -343,19 +426,25 @@ export async function pushSchemesToSupabase(companyId: string): Promise<void> {
         updated_at: scheme.updated_at || new Date().toISOString(),
       };
 
-      if (cloudSchemeId) {
-        const { data, error } = await supabase
+      if (knownCloudId) {
+        const { data: updateData, error: updateError } = await supabase
           .from('chit_schemes')
           .update(payload)
-          .eq('id', cloudSchemeId)
+          .eq('id', knownCloudId)
           .eq('company_id', companyId)
           .select('id')
           .maybeSingle();
-        if (error) throw new Error(error.message);
-        if (!data) {
-          cloudSchemeId = null;
-        } else {
-          cloudSchemeId = data.id;
+        if (updateError) throw new Error(updateError.message);
+        if (updateData?.id) {
+          cloudSchemeId = updateData.id;
+        } else if (mapping?.cloud_id) {
+          // A previously synced scheme disappeared in the cloud; do not resurrect it from a stale edit.
+          storageService.markEntityFailed(
+            'chit_scheme',
+            scheme.id,
+            'Chit scheme no longer exists in Supabase.'
+          );
+          continue;
         }
       }
 
@@ -370,19 +459,46 @@ export async function pushSchemesToSupabase(companyId: string): Promise<void> {
 
         if (existingByCode) {
           cloudSchemeId = existingByCode.id;
-          await supabase
+          const { error: updateError } = await supabase
             .from('chit_schemes')
             .update(payload)
             .eq('id', cloudSchemeId)
             .eq('company_id', companyId);
+          if (updateError) throw new Error(updateError.message);
         } else {
           const { data: inserted, error: insertError } = await supabase
             .from('chit_schemes')
             .insert({ ...payload, created_at: scheme.created_at || new Date().toISOString() })
             .select('id')
             .single();
-          if (insertError) throw new Error(insertError.message);
-          cloudSchemeId = inserted.id;
+          if (insertError) {
+            if (isUniqueConflict(insertError)) {
+              const { data: conflictRow, error: conflictLookupError } = await supabase
+                .from('chit_schemes')
+                .select('id')
+                .eq('company_id', companyId)
+                .eq('scheme_code', scheme.scheme_code)
+                .maybeSingle();
+              if (conflictLookupError) throw new Error(conflictLookupError.message);
+              if (conflictRow?.id) {
+                cloudSchemeId = conflictRow.id;
+                const { error: conflictUpdateError } = await supabase
+                  .from('chit_schemes')
+                  .update(payload)
+                  .eq('id', cloudSchemeId)
+                  .eq('company_id', companyId);
+                if (conflictUpdateError) throw new Error(conflictUpdateError.message);
+              } else {
+                throw new Error(insertError.message);
+              }
+            } else {
+              throw new Error(insertError.message);
+            }
+          } else if (!inserted?.id) {
+            throw new Error('Chit scheme insert did not return an ID.');
+          } else {
+            cloudSchemeId = inserted.id;
+          }
         }
       }
 
@@ -431,25 +547,51 @@ async function syncInstallmentSchedulesForScheme(
 
 export async function deleteChitFromSupabase(localChitId: string): Promise<void> {
   const { companyId } = await getAuthenticatedCompanyId();
-  const cloudChitId = resolveCloudId('chit_scheme', localChitId);
+  const localScheme = storageService.getSchemeById(localChitId);
+  const mapping = storageService.getSyncMapping('chit_scheme', localChitId);
+
+  const idCandidates = new Set<string>();
+  if (mapping?.cloud_id) idCandidates.add(mapping.cloud_id);
+  if (isUuid(localChitId)) idCandidates.add(localChitId);
+  if (localScheme && isUuid(localScheme.id)) idCandidates.add(localScheme.id);
+
+  let cloudChitId: string | null = null;
+  for (const candidateId of idCandidates) {
+    const { data: scheme, error: schemeLookupError } = await supabase
+      .from('chit_schemes')
+      .select('id')
+      .eq('id', candidateId)
+      .eq('company_id', companyId)
+      .maybeSingle();
+
+    if (schemeLookupError) {
+      throw new Error(`Failed to verify the chit before deletion: ${schemeLookupError.message}`);
+    }
+    if (scheme?.id) {
+      cloudChitId = scheme.id;
+      break;
+    }
+  }
+
+  // Fallback for legacy rows whose local/cloud mapping was lost but whose scheme code is known.
+  if (!cloudChitId && localScheme?.scheme_code) {
+    const { data: schemeByCode, error: codeLookupError } = await supabase
+      .from('chit_schemes')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('scheme_code', localScheme.scheme_code)
+      .maybeSingle();
+
+    if (codeLookupError) {
+      throw new Error(`Failed to verify the chit before deletion: ${codeLookupError.message}`);
+    }
+    if (schemeByCode?.id) {
+      cloudChitId = schemeByCode.id;
+    }
+  }
 
   if (!cloudChitId) {
-    // A never-synced local chit has no cloud row to delete.
-    return;
-  }
-
-  const { data: scheme, error: schemeLookupError } = await supabase
-    .from('chit_schemes')
-    .select('id')
-    .eq('id', cloudChitId)
-    .eq('company_id', companyId)
-    .maybeSingle();
-
-  if (schemeLookupError) {
-    throw new Error(`Failed to verify the chit before deletion: ${schemeLookupError.message}`);
-  }
-  if (!scheme) {
-    // The scheme is already absent in Supabase; local deletion can proceed.
+    // The scheme is already absent in Supabase (or was never synced); local deletion can proceed.
     return;
   }
 
@@ -552,9 +694,76 @@ export async function deleteChitCompletely(localChitId: string): Promise<void> {
   await deleteChitFromSupabase(localChitId);
 
   // Remove the local chit and its associated records only after cloud deletion succeeds.
-  storageService.deleteChitLocally(localChitId);
+  if (storageService.getSchemeById(localChitId)) {
+    storageService.deleteChitLocally(localChitId);
+  } else {
+    storageService.removeSyncMapping('chit_scheme', localChitId);
+  }
 
   // Persist the local deletion and remove the sync mappings.
+  await storageService.flush();
+
+  if (storageService.getSchemeById(localChitId)) {
+    throw new Error('Chit could not be removed from local SQLite storage.');
+  }
+}
+
+export async function deleteMembershipCompletely(membershipId: string): Promise<void> {
+  const membership = storageService.assertMembershipCanBeUnassigned(membershipId);
+  await getAuthenticatedCompanyId();
+
+  const mapping = storageService.getSyncMapping('chit_membership', membershipId);
+  let cloudMembershipId: string | null = mapping?.cloud_id || (isUuid(membership.id) ? membership.id : null);
+
+  if (!cloudMembershipId) {
+    const cloudChitId = resolveCloudId('chit_scheme', membership.chit_id);
+    if (cloudChitId) {
+      const { data, error } = await supabase
+        .from('chit_memberships')
+        .select('id')
+        .eq('chit_id', cloudChitId)
+        .eq('seat_number', membership.seat_number)
+        .maybeSingle();
+      if (error) {
+        throw new Error(`Failed to verify the seat assignment before deletion: ${error.message}`);
+      }
+      cloudMembershipId = data?.id || null;
+    }
+  }
+
+  if (cloudMembershipId) {
+    const { data: existing, error: lookupError } = await supabase
+      .from('chit_memberships')
+      .select('id')
+      .eq('id', cloudMembershipId)
+      .maybeSingle();
+    if (lookupError) {
+      throw new Error(`Failed to verify the seat assignment before deletion: ${lookupError.message}`);
+    }
+    if (existing?.id) {
+      const { error: deleteError } = await supabase
+        .from('chit_memberships')
+        .delete()
+        .eq('id', cloudMembershipId)
+        .select('id');
+      if (deleteError) {
+        throw new Error(`Failed to delete seat assignment from Supabase: ${deleteError.message}`);
+      }
+      const { data: remaining, error: verifyError } = await supabase
+        .from('chit_memberships')
+        .select('id')
+        .eq('id', cloudMembershipId)
+        .maybeSingle();
+      if (verifyError) {
+        throw new Error(`Failed to verify seat assignment deletion: ${verifyError.message}`);
+      }
+      if (remaining?.id) {
+        throw new Error('Seat assignment could not be deleted from Supabase.');
+      }
+    }
+  }
+
+  storageService.unassignMembership(membershipId);
   await storageService.flush();
 }
 
@@ -575,13 +784,12 @@ export async function pullSchemesAndMerge(companyId: string): Promise<void> {
   for (const localScheme of localSchemes) {
     const mapping = storageService.getSyncMapping('chit_scheme', localScheme.id);
     const mappedCloudId = mapping?.cloud_id;
-    const stillExistsInCloud =
-      cloudIds.has(localScheme.id) ||
-      (mappedCloudId ? cloudIds.has(mappedCloudId) : false);
+    const knownCloudId = mappedCloudId || (isUuid(localScheme.id) ? localScheme.id : null);
+    const stillExistsInCloud = knownCloudId ? cloudIds.has(knownCloudId) : false;
 
     // Preserve new unsynced local chits (mapping or cloud_id absent).
     // Remove only chits that have a known cloud ID and were deleted remotely.
-    if (mappedCloudId && !stillExistsInCloud) {
+    if (knownCloudId && !stillExistsInCloud) {
       storageService.deleteChitLocally(localScheme.id);
     }
   }
@@ -621,7 +829,7 @@ export async function pullSchemesAndMerge(companyId: string): Promise<void> {
 
     if (existingLocal) {
       const mapping = storageService.getSyncMapping('chit_scheme', existingLocal.id);
-      const isLocalPending = mapping && mapping.sync_status !== 'synced';
+      const isLocalPending = Boolean(mapping && mapping.sync_status !== 'synced');
       const cloudWins = !isLocalPending || isCloudNewer(cloudScheme.updated_at, existingLocal.updated_at);
 
       if (cloudWins) {
@@ -632,9 +840,11 @@ export async function pullSchemesAndMerge(companyId: string): Promise<void> {
         };
         byId.set(existingLocal.id, merged);
         byCode.set(merged.scheme_code.toLowerCase(), merged);
+        storageService.markEntitySynced('chit_scheme', existingLocal.id, cloudScheme.id);
+      } else {
+        // Keep the newer local pending/failed edit and preserve its sync status for push.
+        storageService.linkEntityCloudId('chit_scheme', existingLocal.id, cloudScheme.id);
       }
-
-      storageService.markEntitySynced('chit_scheme', existingLocal.id, cloudScheme.id);
     } else {
       byId.set(cloudScheme.id, cloudScheme);
       byCode.set(cloudScheme.scheme_code.toLowerCase(), cloudScheme);
@@ -650,13 +860,20 @@ export async function pushMembershipsToSupabase(): Promise<void> {
 
   for (const membership of localMemberships) {
     const mapping = storageService.getSyncMapping('chit_membership', membership.id);
-    const needsPush = !mapping || mapping.sync_status !== 'synced';
+    const needsPush = !mapping || mapping.sync_status !== 'synced' || !mapping.cloud_id;
     if (!needsPush) continue;
 
-    // Enforce FK order: parent chit & member must already have cloud UUIDs
+    // Enforce FK order: parent chit & member must already be synced with cloud UUIDs.
+    const schemeMapping = storageService.getSyncMapping('chit_scheme', membership.chit_id);
+    const memberMapping = storageService.getSyncMapping('company_member', membership.member_id);
     const cloudChitId = resolveCloudId('chit_scheme', membership.chit_id);
     const cloudMemberId = resolveCloudId('company_member', membership.member_id);
-    if (!cloudChitId || !cloudMemberId) {
+    if (
+      !cloudChitId ||
+      !cloudMemberId ||
+      schemeMapping?.sync_status !== 'synced' ||
+      memberMapping?.sync_status !== 'synced'
+    ) {
       storageService.markEntityFailed(
         'chit_membership',
         membership.id,
@@ -665,51 +882,89 @@ export async function pushMembershipsToSupabase(): Promise<void> {
       continue;
     }
 
-    const existingCloudId = mapping?.cloud_id || (isUuid(membership.id) ? membership.id : null);
+    const knownCloudId = mapping?.cloud_id || (isUuid(membership.id) ? membership.id : null);
+    const payload = {
+      chit_id: cloudChitId,
+      member_id: cloudMemberId,
+      seat_number: membership.seat_number,
+      expected_monthly_contribution: membership.expected_monthly_contribution,
+      joined_date: membership.joined_date,
+      joined_installment_no: membership.joined_installment_no ?? null,
+      is_active: membership.is_active,
+      removed_date: membership.removed_date || null,
+      removal_reason: membership.removal_reason || null,
+    };
 
     try {
-      const payload = {
-        chit_id: cloudChitId,
-        member_id: cloudMemberId,
-        seat_number: membership.seat_number,
-        expected_monthly_contribution: membership.expected_monthly_contribution,
-        joined_date: membership.joined_date,
-        joined_installment_no: membership.joined_installment_no ?? null,
-        is_active: membership.is_active,
-        removed_date: membership.removed_date || null,
-        removal_reason: membership.removal_reason || null,
-      };
-
-      if (existingCloudId) {
+      if (knownCloudId) {
         const { data, error } = await supabase
           .from('chit_memberships')
           .update(payload)
-          .eq('id', existingCloudId)
+          .eq('id', knownCloudId)
           .select('id')
           .maybeSingle();
         if (error) throw new Error(error.message);
-        if (data) {
+        if (data?.id) {
           storageService.markEntitySynced('chit_membership', membership.id, data.id);
+          continue;
         }
-      } else {
-        const { data: existingSeat, error: lookupError } = await supabase
-          .from('chit_memberships')
-          .select('id')
-          .eq('chit_id', cloudChitId)
-          .eq('seat_number', membership.seat_number)
-          .maybeSingle();
-        if (lookupError) throw new Error(lookupError.message);
+        if (mapping?.cloud_id) {
+          // Previously synced membership was removed in the cloud; do not recreate it from a stale edit.
+          storageService.markEntityFailed(
+            'chit_membership',
+            membership.id,
+            'Seat assignment no longer exists in Supabase.'
+          );
+          continue;
+        }
+      }
 
-        if (existingSeat) {
-          await supabase.from('chit_memberships').update(payload).eq('id', existingSeat.id);
-          storageService.markEntitySynced('chit_membership', membership.id, existingSeat.id);
+      const { data: existingSeat, error: lookupError } = await supabase
+        .from('chit_memberships')
+        .select('id')
+        .eq('chit_id', cloudChitId)
+        .eq('seat_number', membership.seat_number)
+        .maybeSingle();
+      if (lookupError) throw new Error(lookupError.message);
+
+      if (existingSeat?.id) {
+        const { error: updateError } = await supabase
+          .from('chit_memberships')
+          .update(payload)
+          .eq('id', existingSeat.id);
+        if (updateError) throw new Error(updateError.message);
+        storageService.markEntitySynced('chit_membership', membership.id, existingSeat.id);
+      } else {
+        const { data: inserted, error: insertError } = await supabase
+          .from('chit_memberships')
+          .insert({ ...payload, created_at: membership.created_at || new Date().toISOString() })
+          .select('id')
+          .single();
+        if (insertError) {
+          if (isUniqueConflict(insertError)) {
+            const { data: conflictRow, error: conflictLookupError } = await supabase
+              .from('chit_memberships')
+              .select('id')
+              .eq('chit_id', cloudChitId)
+              .eq('seat_number', membership.seat_number)
+              .maybeSingle();
+            if (conflictLookupError) throw new Error(conflictLookupError.message);
+            if (conflictRow?.id) {
+              const { error: conflictUpdateError } = await supabase
+                .from('chit_memberships')
+                .update(payload)
+                .eq('id', conflictRow.id);
+              if (conflictUpdateError) throw new Error(conflictUpdateError.message);
+              storageService.markEntitySynced('chit_membership', membership.id, conflictRow.id);
+            } else {
+              throw new Error(insertError.message);
+            }
+          } else {
+            throw new Error(insertError.message);
+          }
+        } else if (!inserted?.id) {
+          throw new Error('Seat assignment insert did not return an ID.');
         } else {
-          const { data: inserted, error: insertError } = await supabase
-            .from('chit_memberships')
-            .insert({ ...payload, created_at: membership.created_at || new Date().toISOString() })
-            .select('id')
-            .single();
-          if (insertError) throw new Error(insertError.message);
           storageService.markEntitySynced('chit_membership', membership.id, inserted.id);
         }
       }
@@ -732,17 +987,40 @@ export async function pullMembershipsAndMerge(companyId: string): Promise<void> 
   }
 
   const ownedChitIds = new Set(storageService.getSchemes().map((scheme) => scheme.id));
+  const ownedMemberIds = new Set(storageService.getMembers().map((member) => member.id));
   const localMemberships = storageService
     .getMemberships()
     .filter((membership) => ownedChitIds.has(membership.chit_id));
+  const cloudRows = cloudMemberships || [];
+  const cloudMembershipIds = new Set(cloudRows.map((row) => String(row.id)));
+  const shuffleReferencedMembershipIds = new Set(
+    storageService.getShuffleWinners().map((winner) => winner.membership_id)
+  );
   const byId = new Map(localMemberships.map((m) => [m.id, m]));
   const byChitSeat = new Map(
     localMemberships.map((m) => [`${m.chit_id}:${m.seat_number}`, m])
   );
 
-  for (const row of cloudMemberships || []) {
+  // Remove locally cached memberships that were deleted in the cloud.
+  for (const localMembership of localMemberships) {
+    const mapping = storageService.getSyncMapping('chit_membership', localMembership.id);
+    if (
+      mapping?.cloud_id &&
+      !cloudMembershipIds.has(mapping.cloud_id) &&
+      !shuffleReferencedMembershipIds.has(localMembership.id)
+    ) {
+      byId.delete(localMembership.id);
+      byChitSeat.delete(`${localMembership.chit_id}:${localMembership.seat_number}`);
+      storageService.removeSyncMapping('chit_membership', localMembership.id);
+    }
+  }
+
+  for (const row of cloudRows) {
     const localChitId = resolveLocalId('chit_scheme', row.chit_id);
     const localMemberId = resolveLocalId('company_member', row.member_id);
+    if (!ownedChitIds.has(localChitId) || !ownedMemberIds.has(localMemberId)) {
+      continue;
+    }
 
     const cloudMembership: ChitMembership = {
       id: row.id,
@@ -766,7 +1044,8 @@ export async function pullMembershipsAndMerge(companyId: string): Promise<void> 
 
     if (existingLocal) {
       const mapping = storageService.getSyncMapping('chit_membership', existingLocal.id);
-      if (!mapping || mapping.sync_status === 'synced') {
+      const isLocalPending = Boolean(mapping && mapping.sync_status !== 'synced');
+      if (!isLocalPending) {
         const merged: ChitMembership = {
           ...existingLocal,
           ...cloudMembership,
@@ -774,8 +1053,11 @@ export async function pullMembershipsAndMerge(companyId: string): Promise<void> 
         };
         byId.set(existingLocal.id, merged);
         byChitSeat.set(`${localChitId}:${merged.seat_number}`, merged);
+        storageService.markEntitySynced('chit_membership', existingLocal.id, row.id);
+      } else {
+        // Keep pending/failed local membership changes and let push send them.
+        storageService.linkEntityCloudId('chit_membership', existingLocal.id, row.id);
       }
-      storageService.markEntitySynced('chit_membership', existingLocal.id, row.id);
     } else {
       byId.set(cloudMembership.id, cloudMembership);
       byChitSeat.set(`${localChitId}:${cloudMembership.seat_number}`, cloudMembership);
@@ -794,25 +1076,62 @@ export async function pushTransactionsToSupabase(companyId: string): Promise<voi
 
   for (const tx of localTransactions) {
     const mapping = storageService.getSyncMapping('financial_transaction', tx.id);
-    const needsPush = !mapping || mapping.sync_status !== 'synced';
+    const needsPush = !mapping || mapping.sync_status !== 'synced' || !mapping.cloud_id;
     if (!needsPush) continue;
 
+    const schemeMapping = storageService.getSyncMapping('chit_scheme', tx.chit_id);
     const cloudChitId = resolveCloudId('chit_scheme', tx.chit_id);
     const cloudMemberId = tx.member_id ? resolveCloudId('company_member', tx.member_id) : null;
 
-    if (!cloudChitId || (tx.member_id && !cloudMemberId)) {
+    if (!cloudChitId || schemeMapping?.sync_status !== 'synced') {
       storageService.markEntityFailed(
         'financial_transaction',
         tx.id,
-        'Waiting for parent chit scheme or member to sync first.'
+        'Waiting for parent chit scheme to sync first.'
       );
       continue;
     }
 
-    const existingCloudId = mapping?.cloud_id || (isUuid(tx.id) ? tx.id : null);
+    if (tx.member_id && !cloudMemberId) {
+      storageService.markEntityFailed(
+        'financial_transaction',
+        tx.id,
+        'Cannot sync transaction because the referenced company member does not exist in Supabase.'
+      );
+      continue;
+    }
+
+    if (cloudMemberId) {
+      const { data: cloudMember, error: memberLookupError } = await supabase
+        .from('company_members')
+        .select('id')
+        .eq('id', cloudMemberId)
+        .eq('company_id', companyId)
+        .maybeSingle();
+
+      if (memberLookupError) {
+        storageService.markEntityFailed(
+          'financial_transaction',
+          tx.id,
+          `Could not verify the referenced company member: ${memberLookupError.message}`
+        );
+        continue;
+      }
+      if (!cloudMember) {
+        storageService.markEntityFailed(
+          'financial_transaction',
+          tx.id,
+          'Cannot sync transaction because the referenced company member does not exist in Supabase.'
+        );
+        continue;
+      }
+    }
+
+    const knownCloudId =
+      mapping?.cloud_id || (isUuid(tx.id) ? tx.id : null);
 
     try {
-      let cloudTxId = existingCloudId;
+      let cloudTxId = knownCloudId;
       const basePayload = {
         company_id: companyId,
         chit_id: cloudChitId,
@@ -834,19 +1153,51 @@ export async function pushTransactionsToSupabase(companyId: string): Promise<voi
         reversed_at: tx.reversed_at || null,
       };
 
-      if (cloudTxId) {
-        const { data, error } = await supabase
+      const updateCloudTransaction = async (id: string): Promise<string | null> => {
+        const { data: updated, error } = await supabase
           .from('financial_transactions')
           .update(basePayload)
-          .eq('id', cloudTxId)
+          .eq('id', id)
           .eq('company_id', companyId)
           .select('id')
           .maybeSingle();
         if (error) throw new Error(error.message);
-        if (!data) {
+        return updated?.id || null;
+      };
+
+      if (cloudTxId) {
+        const { data: existingTransaction, error: lookupError } = await supabase
+          .from('financial_transactions')
+          .select('id')
+          .eq('id', cloudTxId)
+          .eq('company_id', companyId)
+          .maybeSingle();
+        if (lookupError) throw new Error(lookupError.message);
+
+        if (!existingTransaction) {
+          if (mapping?.cloud_id) {
+            // Previously synced transaction was deleted in the cloud; do not resurrect it.
+            storageService.markEntityFailed(
+              'financial_transaction',
+              tx.id,
+              'Transaction no longer exists in Supabase.'
+            );
+            continue;
+          }
           cloudTxId = null;
         } else {
-          cloudTxId = data.id;
+          const updatedId = await updateCloudTransaction(cloudTxId);
+          if (!updatedId) {
+            if (mapping?.cloud_id) {
+              storageService.markEntityFailed(
+                'financial_transaction',
+                tx.id,
+                'Transaction no longer exists in Supabase.'
+              );
+              continue;
+            }
+            cloudTxId = null;
+          }
         }
       }
 
@@ -861,19 +1212,11 @@ export async function pushTransactionsToSupabase(companyId: string): Promise<voi
         if (lookupError) throw new Error(lookupError.message);
 
         if (existingByReceipt) {
-          cloudTxId = existingByReceipt.id;
-          // Only apply reversal/correction updates if local is reversed or edited
-          if (tx.is_reversed && !existingByReceipt.is_reversed) {
-            await supabase
-              .from('financial_transactions')
-              .update({
-                is_reversed: true,
-                reversal_reason: tx.reversal_reason || null,
-                reversed_by: tx.reversed_by || null,
-                reversed_at: tx.reversed_at || new Date().toISOString(),
-              })
-              .eq('id', cloudTxId)
-              .eq('company_id', companyId);
+          const existingCloudTxId = String(existingByReceipt.id);
+          cloudTxId = existingCloudTxId;
+          const updatedId = await updateCloudTransaction(existingCloudTxId);
+          if (!updatedId) {
+            throw new Error('Financial transaction update did not return a row.');
           }
         } else {
           const { data: inserted, error: insertError } = await supabase
@@ -881,8 +1224,30 @@ export async function pushTransactionsToSupabase(companyId: string): Promise<voi
             .insert({ ...basePayload, created_at: tx.created_at || new Date().toISOString() })
             .select('id')
             .single();
-          if (insertError) throw new Error(insertError.message);
-          cloudTxId = inserted.id;
+
+          if (insertError) {
+            if (isUniqueConflict(insertError)) {
+              // Recover from a concurrent/retried insert with the same receipt_no.
+              const { data: conflictRow, error: conflictLookupError } = await supabase
+                .from('financial_transactions')
+                .select('id')
+                .eq('company_id', companyId)
+                .eq('receipt_no', tx.receipt_no)
+                .maybeSingle();
+              if (conflictLookupError) throw new Error(conflictLookupError.message);
+              if (!conflictRow?.id) throw new Error(insertError.message);
+              const conflictCloudTxId = String(conflictRow.id);
+              cloudTxId = conflictCloudTxId;
+              const updatedId = await updateCloudTransaction(conflictCloudTxId);
+              if (!updatedId) throw new Error(insertError.message);
+            } else {
+              throw new Error(insertError.message);
+            }
+          } else if (!inserted?.id) {
+            throw new Error('Financial transaction insert did not return an ID.');
+          } else {
+            cloudTxId = inserted.id;
+          }
         }
       }
 
@@ -904,27 +1269,34 @@ async function syncTransactionAllocation(
   installmentNo: number,
   amount: number
 ): Promise<void> {
-  const { data: existing } = await supabase
+  const { data: existingRows, error: lookupError } = await supabase
     .from('transaction_allocations')
     .select('id, installment_no, amount_allocated')
     .eq('transaction_id', cloudTxId)
-    .maybeSingle();
+    .order('id', { ascending: true });
 
+  if (lookupError) {
+    throw new Error(`Could not load transaction allocations: ${lookupError.message}`);
+  }
+
+  const existing = (existingRows || [])[0];
   if (existing) {
     if (Number(existing.installment_no) !== installmentNo || Number(existing.amount_allocated) !== amount) {
-      await supabase
+      const { error } = await supabase
         .from('transaction_allocations')
         .update({ installment_no: installmentNo, amount_allocated: amount })
         .eq('id', existing.id);
+      if (error) throw new Error(`Could not update transaction allocation: ${error.message}`);
     }
     return;
   }
 
-  await supabase.from('transaction_allocations').insert({
+  const { error } = await supabase.from('transaction_allocations').insert({
     transaction_id: cloudTxId,
     installment_no: installmentNo,
     amount_allocated: amount,
   });
+  if (error) throw new Error(`Could not create transaction allocation: ${error.message}`);
 }
 
 export async function pullTransactionsAndMerge(companyId: string): Promise<void> {
@@ -939,15 +1311,38 @@ export async function pullTransactionsAndMerge(companyId: string): Promise<void>
   }
 
   const ownedChitIds = new Set(storageService.getSchemes().map((scheme) => scheme.id));
+  const ownedMemberIds = new Set(storageService.getMembers().map((member) => member.id));
   const localTxs = storageService
     .getTransactions()
     .filter((transaction) => ownedChitIds.has(transaction.chit_id));
+  const cloudTxIds = new Set((cloudTxs || []).map((row) => String(row.id)));
   const byId = new Map(localTxs.map((t) => [t.id, t]));
   const byReceipt = new Map(localTxs.map((t) => [t.receipt_no, t]));
 
+  // Remove cached synced transactions that were deleted in the cloud, while
+  // preserving local-only and pending/failed records for push.
+  for (const localTx of localTxs) {
+    const mapping = storageService.getSyncMapping('financial_transaction', localTx.id);
+    if (
+      mapping?.cloud_id &&
+      !cloudTxIds.has(mapping.cloud_id)
+    ) {
+      byId.delete(localTx.id);
+      byReceipt.delete(localTx.receipt_no);
+      storageService.removeSyncMapping('financial_transaction', localTx.id);
+    }
+  }
+
   for (const row of cloudTxs || []) {
     const localChitId = resolveLocalId('chit_scheme', row.chit_id);
-    const localMemberId = row.member_id ? resolveLocalId('company_member', row.member_id) : undefined;
+    if (!ownedChitIds.has(localChitId)) {
+      continue;
+    }
+    const resolvedMemberId = row.member_id
+      ? resolveLocalId('company_member', row.member_id)
+      : undefined;
+    const localMemberId =
+      resolvedMemberId && ownedMemberIds.has(resolvedMemberId) ? resolvedMemberId : undefined;
 
     const cloudTx: FinancialTransaction = {
       id: row.id,
@@ -984,10 +1379,8 @@ export async function pullTransactionsAndMerge(companyId: string): Promise<void>
 
     if (existingLocal) {
       const mapping = storageService.getSyncMapping('financial_transaction', existingLocal.id);
-      const isLocalPending = mapping && mapping.sync_status !== 'synced';
-      // Financial transactions: never blindly overwrite pending local edits/reversals;
-      // however, cloud reversals always apply if local is not reversed.
-      if (!isLocalPending || (cloudTx.is_reversed && !existingLocal.is_reversed)) {
+      const isLocalPending = Boolean(mapping && mapping.sync_status !== 'synced');
+      if (!isLocalPending) {
         const merged: FinancialTransaction = {
           ...existingLocal,
           ...cloudTx,
@@ -995,8 +1388,23 @@ export async function pullTransactionsAndMerge(companyId: string): Promise<void>
         };
         byId.set(existingLocal.id, merged);
         byReceipt.set(merged.receipt_no, merged);
+        storageService.markEntitySynced('financial_transaction', existingLocal.id, row.id);
+      } else {
+        // Financial transactions: never blindly overwrite pending local edits.
+        // Cloud reversals always apply, but keep the pending status so push sends local changes.
+        if (cloudTx.is_reversed && !existingLocal.is_reversed) {
+          const merged: FinancialTransaction = {
+            ...existingLocal,
+            is_reversed: true,
+            reversal_reason: cloudTx.reversal_reason ?? existingLocal.reversal_reason,
+            reversed_by: cloudTx.reversed_by ?? existingLocal.reversed_by,
+            reversed_at: cloudTx.reversed_at ?? existingLocal.reversed_at,
+          };
+          byId.set(existingLocal.id, merged);
+          byReceipt.set(merged.receipt_no, merged);
+        }
+        storageService.linkEntityCloudId('financial_transaction', existingLocal.id, row.id);
       }
-      storageService.markEntitySynced('financial_transaction', existingLocal.id, row.id);
     } else {
       byId.set(cloudTx.id, cloudTx);
       byReceipt.set(cloudTx.receipt_no, cloudTx);
@@ -1013,36 +1421,46 @@ export async function pullTransactionsAndMerge(companyId: string): Promise<void>
 // ============================================================================
 // STEP 8 — Secondary Data Sync (Audit Logs & Notifications)
 // ============================================================================
-export async function syncAuditLogs(companyId: string, userId: string): Promise<void> {
+export async function syncAuditLogs(
+  companyId: string,
+  userId: string,
+  options: { push?: boolean; pull?: boolean } = {}
+): Promise<void> {
+  const shouldPush = options.push !== false;
+  const shouldPull = options.pull !== false;
   const localLogs = storageService.getAuditLogs();
 
-  for (const log of localLogs) {
-    const mapping = storageService.getSyncMapping('audit_log', log.id);
-    if (mapping?.sync_status === 'synced') continue;
+  if (shouldPush) {
+    for (const log of localLogs) {
+      const mapping = storageService.getSyncMapping('audit_log', log.id);
+      if (mapping?.sync_status === 'synced') continue;
 
-    try {
-      const { data: inserted, error } = await supabase
-        .from('audit_logs')
-        .insert({
-          company_id: companyId,
-          user_id: isUuid(log.user_id) ? log.user_id : userId,
-          user_name: log.user_name,
-          action: log.action,
-          entity_type: log.entity_type,
-          entity_id: log.entity_id,
-          details: log.details,
-          created_at: log.created_at || new Date().toISOString(),
-        })
-        .select('id')
-        .single();
+      try {
+        const { data: inserted, error } = await supabase
+          .from('audit_logs')
+          .insert({
+            company_id: companyId,
+            user_id: isUuid(log.user_id) ? log.user_id : userId,
+            user_name: log.user_name,
+            action: log.action,
+            entity_type: log.entity_type,
+            entity_id: log.entity_id,
+            details: log.details,
+            created_at: log.created_at || new Date().toISOString(),
+          })
+          .select('id')
+          .single();
 
-      if (error) throw new Error(error.message);
-      storageService.markEntitySynced('audit_log', log.id, inserted.id);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Failed to sync audit log';
-      storageService.markEntityFailed('audit_log', log.id, msg);
+        if (error) throw new Error(error.message);
+        storageService.markEntitySynced('audit_log', log.id, inserted.id);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Failed to sync audit log';
+        storageService.markEntityFailed('audit_log', log.id, msg);
+      }
     }
   }
+
+  if (!shouldPull) return;
 
   const { data: cloudLogs, error: pullError } = await supabase
     .from('audit_logs')
@@ -1084,52 +1502,67 @@ export async function syncAuditLogs(companyId: string, userId: string): Promise<
   storageService.setAuditLogsFromCloud(merged);
 }
 
-export async function syncNotifications(companyId: string): Promise<void> {
+export async function syncNotifications(
+  companyId: string,
+  options: { push?: boolean; pull?: boolean } = {}
+): Promise<void> {
+  const shouldPush = options.push !== false;
+  const shouldPull = options.pull !== false;
   const localNotifications = storageService.getNotifications();
 
-  for (const notif of localNotifications) {
-    const mapping = storageService.getSyncMapping('notification', notif.id);
-    if (mapping?.sync_status === 'synced') continue;
+  if (shouldPush) {
+    for (const notif of localNotifications) {
+      const mapping = storageService.getSyncMapping('notification', notif.id);
+      if (mapping?.sync_status === 'synced') continue;
 
-    const cloudChitId = notif.chit_id ? resolveCloudId('chit_scheme', notif.chit_id) : null;
-    const cloudMemberId = notif.member_id ? resolveCloudId('company_member', notif.member_id) : null;
+      const cloudChitId = notif.chit_id ? resolveCloudId('chit_scheme', notif.chit_id) : null;
+      const cloudMemberId = notif.member_id ? resolveCloudId('company_member', notif.member_id) : null;
+      const payload = {
+        is_read: Boolean(notif.is_read),
+      };
 
-    try {
-      if (mapping?.cloud_id) {
-        const { error } = await supabase
-          .from('notifications')
-          .update({ is_read: notif.is_read })
-          .eq('id', mapping.cloud_id)
-          .eq('company_id', companyId);
-        if (error) throw new Error(error.message);
-        storageService.markEntitySynced('notification', notif.id, mapping.cloud_id);
-      } else {
-        const { data: inserted, error } = await supabase
-          .from('notifications')
-          .insert({
-            company_id: companyId,
-            title: notif.title,
-            message: notif.message,
-            category: notif.type || 'info',
-            type: notif.type || 'info',
-            link: notif.link || null,
-            chit_id: cloudChitId,
-            chit_name: notif.chit_name || null,
-            member_id: cloudMemberId,
-            member_name: notif.member_name || null,
-            is_read: Boolean(notif.is_read),
-            created_at: notif.created_at || new Date().toISOString(),
-          })
-          .select('id')
-          .single();
-        if (error) throw new Error(error.message);
-        storageService.markEntitySynced('notification', notif.id, inserted.id);
+      try {
+        if (mapping?.cloud_id) {
+          const { data, error } = await supabase
+            .from('notifications')
+            .update(payload)
+            .eq('id', mapping.cloud_id)
+            .eq('company_id', companyId)
+            .select('id')
+            .maybeSingle();
+          if (error) throw new Error(error.message);
+          if (!data?.id) throw new Error('Notification no longer exists in Supabase.');
+          storageService.markEntitySynced('notification', notif.id, data.id);
+        } else {
+          const { data: inserted, error } = await supabase
+            .from('notifications')
+            .insert({
+              company_id: companyId,
+              title: notif.title,
+              message: notif.message,
+              category: notif.type || 'info',
+              type: notif.type || 'info',
+              link: notif.link || null,
+              chit_id: cloudChitId,
+              chit_name: notif.chit_name || null,
+              member_id: cloudMemberId,
+              member_name: notif.member_name || null,
+              is_read: Boolean(notif.is_read),
+              created_at: notif.created_at || new Date().toISOString(),
+            })
+            .select('id')
+            .single();
+          if (error) throw new Error(error.message);
+          storageService.markEntitySynced('notification', notif.id, inserted.id);
+        }
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Failed to sync notification';
+        storageService.markEntityFailed('notification', notif.id, msg);
       }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Failed to sync notification';
-      storageService.markEntityFailed('notification', notif.id, msg);
     }
   }
+
+  if (!shouldPull) return;
 
   const { data: cloudNotifs, error: pullError } = await supabase
     .from('notifications')
@@ -1144,11 +1577,30 @@ export async function syncNotifications(companyId: string): Promise<void> {
   }
 
   const current = [...storageService.getNotifications()];
+  const cloudNotifIds = new Set((cloudNotifs || []).map((row) => String(row.id)));
   const byId = new Map(current.map((n) => [n.id, n]));
+
+  // Remove cached synced notifications that were deleted remotely; local-only pending
+  // notifications are always kept for push.
+  for (const localNotification of current) {
+    const mapping = storageService.getSyncMapping('notification', localNotification.id);
+    if (
+      mapping?.sync_status === 'synced' &&
+      mapping.cloud_id &&
+      !cloudNotifIds.has(mapping.cloud_id)
+    ) {
+      byId.delete(localNotification.id);
+      storageService.removeSyncMapping('notification', localNotification.id);
+    }
+  }
 
   for (const row of cloudNotifs || []) {
     const mappedLocalId = resolveLocalId('notification', row.id);
     const existing = byId.get(mappedLocalId) || byId.get(row.id);
+    const existingMapping = existing
+      ? storageService.getSyncMapping('notification', existing.id)
+      : undefined;
+    const isLocalPending = Boolean(existingMapping && existingMapping.sync_status !== 'synced');
     const notifItem: NotificationItem = {
       id: existing?.id || row.id,
       company_id: row.company_id,
@@ -1160,12 +1612,20 @@ export async function syncNotifications(companyId: string): Promise<void> {
       chit_name: row.chit_name ?? undefined,
       member_id: row.member_id ? resolveLocalId('company_member', row.member_id) : undefined,
       member_name: row.member_name ?? undefined,
-      is_read: existing ? existing.is_read || Boolean(row.is_read) : Boolean(row.is_read),
+      is_read: existing
+        ? isLocalPending
+          ? existing.is_read
+          : existing.is_read || Boolean(row.is_read)
+        : Boolean(row.is_read),
       created_at: row.created_at,
     };
 
     byId.set(notifItem.id, notifItem);
-    storageService.markEntitySynced('notification', notifItem.id, row.id);
+    if (existing && isLocalPending) {
+      storageService.linkEntityCloudId('notification', existing.id, row.id);
+    } else {
+      storageService.markEntitySynced('notification', notifItem.id, row.id);
+    }
   }
 
   const merged = Array.from(byId.values())
@@ -1179,12 +1639,13 @@ export async function syncNotifications(companyId: string): Promise<void> {
 // ============================================================================
 export async function pushAllPendingToSupabase(): Promise<void> {
   const { userId, companyId } = await getAuthenticatedCompanyId();
+  await pushCompanyProfileToSupabase(companyId);
   await pushMembersToSupabase(companyId);
   await pushSchemesToSupabase(companyId);
   await pushMembershipsToSupabase();
   await pushTransactionsToSupabase(companyId);
-  await syncAuditLogs(companyId, userId);
-  await syncNotifications(companyId);
+  await syncAuditLogs(companyId, userId, { push: true, pull: false });
+  await syncNotifications(companyId, { push: true, pull: false });
   await storageService.flush();
 }
 
@@ -1196,8 +1657,8 @@ export async function pullAllFromSupabase(): Promise<void> {
   await pullSchemesAndMerge(companyId);
   await pullMembershipsAndMerge(companyId);
   await pullTransactionsAndMerge(companyId);
-  await syncAuditLogs(companyId, userId);
-  await syncNotifications(companyId);
+  await syncAuditLogs(companyId, userId, { push: false, pull: true });
+  await syncNotifications(companyId, { push: false, pull: true });
 
   await storageService.flush();
 }

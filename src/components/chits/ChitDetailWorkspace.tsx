@@ -66,7 +66,7 @@ interface ChitDetailWorkspaceProps {
   ) => void;
   onOpenAssignMember: (chitId: string) => void;
   onRemoveMember: (membershipId: string, reason: string) => void;
-  onUnassignMember: (membershipId: string) => void;
+  onUnassignMember: (membershipId: string) => void | Promise<void>;
   onOpenLedger: (chitId: string, memberId: string) => void;
   onOpenProfile: (memberId: string) => void;
   onViewReceipt: (tx: FinancialTransaction) => void;
@@ -243,10 +243,10 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
     }
   };
 
-  const handleUndoSeatAssignment = (membershipId: string, memberName: string, seatNo: number) => {
+  const handleUndoSeatAssignment = async (membershipId: string, memberName: string, seatNo: number) => {
     if (window.confirm(`Undo seat assignment #${seatNo} for ${memberName}? This will free the seat for another subscriber.`)) {
       try {
-        onUnassignMember(membershipId);
+        await onUnassignMember(membershipId);
       } catch (err: any) {
         alert(err.message || 'Failed to unassign seat');
       }
