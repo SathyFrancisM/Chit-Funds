@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
-  ArrowLeft,
   Layers,
   Users,
   CreditCard,
@@ -48,6 +47,7 @@ import { storageService } from '../../services/storage';
 import { buildWhatsAppDirectUrl, openWhatsAppDirect } from '../../utils/whatsappTemplates';
 import { useLanguage } from '../../context/LanguageContext';
 import { MemberSegregationView } from './MemberSegregationView';
+import { BackButton } from '../common/BackButton';
 import { formatDisplayDate, formatDisplayDateTime } from '../../utils/date';
 
 interface ChitDetailWorkspaceProps {
@@ -309,6 +309,10 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       message: `${member.full_name} (Seat #${membership.seat_number}) marked as Month #${roundNumber} winner for ${chit.name}.`,
       type: 'info',
       link: `/chits/${chit.id}`,
+      chit_id: chit.id,
+      chit_name: chit.name,
+      member_id: member.id,
+      member_name: member.full_name,
     });
 
     try {
@@ -391,6 +395,10 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       message: `${member.full_name} (Seat #${membership.seat_number}) marked as Month #${roundNumber} winner for ${chit.name}. WhatsApp opened.`,
       type: 'info',
       link: `/chits/${chit.id}`,
+      chit_id: chit.id,
+      chit_name: chit.name,
+      member_id: member.id,
+      member_name: member.full_name,
     });
 
     try {
@@ -630,13 +638,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       <div className="bg-white border border-neutral-200 rounded-xl p-5 sm:p-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-start space-x-3">
-            <button
-              onClick={onBack}
-              className="p-2 -ml-2 rounded-lg hover:bg-neutral-100 text-neutral-600 hover:text-[#111111] transition-colors"
-              title="Back to all chits"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
+            <BackButton onClick={onBack} className="mt-0.5 shrink-0" />
             <div>
               <div className="flex items-center space-x-2">
                 <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-neutral-200 text-neutral-800">

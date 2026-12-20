@@ -12,14 +12,18 @@ import {
   pushSchemesToSupabase,
   pushTransactionsToSupabase,
   syncCompanyFromSupabase,
+  syncNotifications,
 } from './supabaseSync';
 import { syncManager } from './syncManager';
 
 type MockRow = Record<string, unknown>;
 
+const SHAKTHI_ID = '11111111-1111-4111-8111-111111111111';
+const SURESH_ID = '22222222-2222-4222-8222-222222222222';
+
 // In-memory mock store for Supabase tables
 const mockDb = {
-  user: { id: '11111111-1111-4111-8111-111111111111' },
+  user: { id: SHAKTHI_ID },
   authGetUserCalls: 0,
   failNextTransactionInsertConflict: false,
   company: {
@@ -42,6 +46,15 @@ const mockDb = {
       email: 'owner@example.com',
       full_name: 'Company Owner (Administrator)',
       role: 'owner',
+      is_active: true,
+      created_at: '2026-01-01T00:00:00.000Z',
+    },
+    {
+      id: SURESH_ID,
+      company_id: '83177ffa-3a10-4337-9e52-420e0b3dac39',
+      email: 'suresh@example.com',
+      full_name: 'Suresh',
+      role: 'staff',
       is_active: true,
       created_at: '2026-01-01T00:00:00.000Z',
     },
@@ -196,6 +209,13 @@ vi.mock('../lib/supabase', () => {
     const builder: Record<string, unknown> = {
       select: () => builder,
       eq: (col: string, val: unknown) => {
+        if (col === 'chit_schemes.company_id') {
+          filters.push((row) => {
+            const scheme = mockDb.chit_schemes.find((candidate) => candidate.id === row.chit_id);
+            return scheme?.company_id === val;
+          });
+          return builder;
+        }
         filters.push((row) => row[col] === val);
         return builder;
       },
@@ -321,6 +341,7 @@ const resetMockSupabase = () => {
   mockDb.transaction_allocations = [];
   mockDb.notifications = [];
   mockDb.audit_logs = [];
+  mockDb.user = { id: SHAKTHI_ID };
   mockDb.authGetUserCalls = 0;
   mockDb.failNextTransactionInsertConflict = false;
   uuidSeq = 1;
@@ -860,6 +881,233 @@ describe('Supabase Sync & ID Mapping', () => {
     await pullSchemesAndMerge(mockDb.company.id);
     expect(storageService.getSchemeById(scheme.id)).toBeUndefined();
     expect(storageService.getSyncMapping('chit_scheme', scheme.id)).toBeUndefined();
+  });
+
+  it('isolates chit schemes and dependent records per authenticated user in both directions', async () => {
+    await syncCompanyFromSupabase();
+    const companyId = mockDb.company.id;
+
+    const switchUser = async (userId: string) => {
+      mockDb.user = { id: userId };
+      const profile = storageService.getAllUsers().find((user) => user.id === userId);
+      expect(profile).toBeDefined();
+      await storageService.prepareUserSession(profile!);
+      return profile!;
+    };
+
+    const shakthi = await switchUser(SHAKTHI_ID);
+    expect(shakthi.id).toBe(SHAKTHI_ID);
+
+    const member = storageService.addMember({
+      full_name: 'Shared Directory Member',
+      phone: '9123456789',
+      kyc_status: 'verified',
+    });
+    await pushMembersToSupabase(companyId);
+
+    const shakthiScheme = storageService.createChitWithMembers(
+      { ...baseSchemeData, name: 'Shakthi Gold', scheme_code: 'SHAKTHI-01' },
+      [
+        {
+          tempId: 'tmp-shakthi',
+          memberId: member.id,
+          fullName: member.full_name,
+          phone: member.phone,
+          phoneNormalized: member.phone_normalized,
+          seatNumber: 1,
+          expectedMonthlyContribution: 5000,
+          source: 'existing_directory',
+          isExistingMember: true,
+        },
+      ]
+    );
+    expect(shakthiScheme.owner_user_id).toBe(SHAKTHI_ID);
+    await pushSchemesToSupabase(companyId, SHAKTHI_ID);
+    await pushMembershipsToSupabase();
+    const shakthiTx = storageService.recordPayment({
+      chit_id: shakthiScheme.id,
+      member_id: member.id,
+      amount: 5000,
+      payment_method: 'cash',
+      installment_no: 1,
+    });
+    await pushTransactionsToSupabase(companyId);
+
+    const shakthiCloudScheme = mockDb.chit_schemes.find((row) => row.scheme_code === 'SHAKTHI-01');
+    expect(shakthiCloudScheme?.owner_user_id).toBe(SHAKTHI_ID);
+    expect(mockDb.chit_memberships).toHaveLength(1);
+    expect(mockDb.financial_transactions).toHaveLength(1);
+    expect(mockDb.financial_transactions[0].member_id).toBe(
+      storageService.getSyncMapping('company_member', member.id)?.cloud_id
+    );
+
+    const suresh = await switchUser(SURESH_ID);
+    expect(suresh.id).toBe(SURESH_ID);
+    // Device cache is cleared for user-owned entities but company-wide config/directory stays.
+    expect(storageService.getSchemes()).toHaveLength(0);
+    expect(storageService.getMemberships()).toHaveLength(0);
+    expect(storageService.getTransactions()).toHaveLength(0);
+    expect(storageService.getCompanyProfile().id).toBe(companyId);
+    expect(storageService.getMemberById(member.id)).toBeDefined();
+    expect(storageService.getSyncMapping('company_member', member.id)?.sync_status).toBe('synced');
+
+    const sureshScheme = storageService.createChitWithMembers(
+      { ...baseSchemeData, name: 'Suresh Silver', scheme_code: 'SURESH-01' },
+      [
+        {
+          tempId: 'tmp-suresh',
+          memberId: member.id,
+          fullName: member.full_name,
+          phone: member.phone,
+          phoneNormalized: member.phone_normalized,
+          seatNumber: 1,
+          expectedMonthlyContribution: 5000,
+          source: 'existing_directory',
+          isExistingMember: true,
+        },
+      ]
+    );
+    expect(sureshScheme.owner_user_id).toBe(SURESH_ID);
+    await pushSchemesToSupabase(companyId, SURESH_ID);
+    await pushMembershipsToSupabase();
+    storageService.recordPayment({
+      chit_id: sureshScheme.id,
+      member_id: member.id,
+      amount: 5000,
+      payment_method: 'cash',
+      installment_no: 1,
+    });
+    await pushTransactionsToSupabase(companyId);
+
+    expect(mockDb.chit_schemes.find((row) => row.scheme_code === 'SURESH-01')?.owner_user_id).toBe(
+      SURESH_ID
+    );
+    expect(mockDb.chit_schemes.find((row) => row.scheme_code === 'SHAKTHI-01')?.owner_user_id).toBe(
+      SHAKTHI_ID
+    );
+    expect(mockDb.chit_schemes).toHaveLength(2);
+    expect(mockDb.financial_transactions).toHaveLength(2);
+
+    // Suresh's pull sees only Suresh's scheme and dependent rows.
+    await pullSchemesAndMerge(companyId, SURESH_ID);
+    await pullMembershipsAndMerge(companyId);
+    await pullTransactionsAndMerge(companyId);
+    expect(storageService.getSchemes().map((scheme) => scheme.scheme_code)).toEqual(['SURESH-01']);
+    expect(storageService.getMemberships()).toHaveLength(1);
+    expect(storageService.getMemberships()[0].chit_id).toBe(sureshScheme.id);
+    expect(storageService.getTransactions()).toHaveLength(1);
+    expect(storageService.getTransactions()[0].chit_id).toBe(sureshScheme.id);
+
+    // Suresh cannot delete Shakthi's cloud chit even when given its cloud UUID.
+    await deleteChitCompletely(String(shakthiCloudScheme!.id));
+    expect(mockDb.chit_schemes).toHaveLength(2);
+    expect(mockDb.financial_transactions).toHaveLength(2);
+    expect(mockDb.chit_schemes.some((row) => row.id === shakthiCloudScheme!.id)).toBe(true);
+
+    // Notifications are owner-scoped: Suresh never receives Shakthi's, cross-chit,
+    // or legacy global notifications.
+    storageService.addNotification({
+      title: 'Suresh private note',
+      message: 'Own note for Suresh',
+      type: 'info',
+      link: `/chits/${sureshScheme.id}`,
+    });
+    await syncNotifications(companyId, { push: true, pull: false }, SURESH_ID);
+    const pushedSureshNotification = mockDb.notifications.find(
+      (row) => row.title === 'Suresh private note'
+    );
+    expect(pushedSureshNotification?.user_id).toBe(SURESH_ID);
+    expect(pushedSureshNotification?.chit_id).toBe(
+      storageService.getSyncMapping('chit_scheme', sureshScheme.id)?.cloud_id
+    );
+    mockDb.notifications.push(
+      {
+        id: nextUuid(),
+        company_id: companyId,
+        user_id: SHAKTHI_ID,
+        chit_id: shakthiCloudScheme!.id,
+        title: 'Shakthi private note',
+        message: 'Own note for Shakthi',
+        type: 'info',
+        category: 'info',
+        is_read: false,
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: nextUuid(),
+        company_id: companyId,
+        user_id: SURESH_ID,
+        chit_id: shakthiCloudScheme!.id,
+        title: 'Injected cross-chit note',
+        message: 'Must be hidden from Suresh',
+        type: 'info',
+        category: 'info',
+        is_read: false,
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: nextUuid(),
+        company_id: companyId,
+        user_id: null,
+        chit_id: null,
+        title: 'Legacy global note',
+        message: 'Must be hidden from everyone',
+        type: 'info',
+        category: 'info',
+        is_read: false,
+        created_at: new Date().toISOString(),
+      }
+    );
+    await syncNotifications(companyId, { push: false, pull: true }, SURESH_ID);
+    expect(storageService.getNotifications().map((notification) => notification.title)).toEqual([
+      'Suresh private note',
+    ]);
+
+    // Switching back to Shakthi clears Suresh's cache and restores only Shakthi's data.
+    await switchUser(SHAKTHI_ID);
+    expect(storageService.getSchemes()).toHaveLength(0);
+    expect(storageService.getTransactions()).toHaveLength(0);
+    expect(storageService.getNotifications()).toHaveLength(0);
+    await pullSchemesAndMerge(companyId, SHAKTHI_ID);
+    await pullMembershipsAndMerge(companyId);
+    await pullTransactionsAndMerge(companyId);
+    await syncNotifications(companyId, { push: false, pull: true }, SHAKTHI_ID);
+    expect(storageService.getNotifications().map((notification) => notification.title)).toEqual([
+      'Shakthi private note',
+    ]);
+    expect(storageService.getSchemes().map((scheme) => scheme.scheme_code)).toEqual(['SHAKTHI-01']);
+    expect(storageService.getMemberships()).toHaveLength(1);
+    expect(storageService.getTransactions()).toHaveLength(1);
+    expect(storageService.getTransactions()[0].chit_id).toBe(shakthiCloudScheme!.id);
+    expect(storageService.getTransactions()[0].receipt_no).toBe(shakthiTx.receipt_no);
+    expect(
+      storageService.getTransactions().some((transaction) => transaction.chit_id === sureshScheme.id)
+    ).toBe(false);
+  });
+
+  it('keeps legacy unowned chits shared while never showing them as owned by a user', async () => {
+    await syncCompanyFromSupabase();
+    const legacyId = nextUuid();
+    mockDb.chit_schemes.push({
+      id: legacyId,
+      company_id: mockDb.company.id,
+      owner_user_id: null,
+      ...baseSchemeData,
+      name: 'Legacy Shared Chit',
+      scheme_code: 'LEGACY-01',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    await pullSchemesAndMerge(mockDb.company.id, SHAKTHI_ID);
+    expect(storageService.getSchemes()).toContainEqual(
+      expect.objectContaining({ id: legacyId, owner_user_id: undefined })
+    );
+
+    await pullSchemesAndMerge(mockDb.company.id, SURESH_ID);
+    expect(storageService.getSchemes()).toContainEqual(
+      expect.objectContaining({ id: legacyId, owner_user_id: undefined })
+    );
   });
 
   it('coalesces duplicate concurrent sync requests and skips no-op pushes', async () => {

@@ -61,10 +61,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [selectedChitFilter, setSelectedChitFilter] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<'all' | 'this_month' | 'today'>('all');
 
-  const { language, t, getQuote, translateStatus, translatePaymentMethod } = useLanguage();
+  const { language, t, getInspiration, translateStatus, translatePaymentMethod } = useLanguage();
 
-  // Daily deterministic motivational quote (English or Tamil)
-  const dailyQuote = useMemo(() => getQuote(), [getQuote, language]);
+  // One canonical English/Tamil inspiration object per calendar date.
+  const dailyInspiration = getInspiration();
+  const dailyQuote = language === 'ta'
+    ? { quote: dailyInspiration.tamil, author: dailyInspiration.authorTamil }
+    : { quote: dailyInspiration.english, author: dailyInspiration.authorEnglish };
 
   const handleShareQuoteWhatsApp = () => {
     const text = appendTamilMessageFooter(language === 'ta'
@@ -205,7 +208,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="p-1.5 rounded-lg bg-neutral-900 text-white mt-0.5 shrink-0">
               <TrendingUp className="w-3.5 h-3.5" />
             </div>
-            <div className="text-xs">
+            <div className="text-xs" data-no-translate="true">
               <p className="text-neutral-900 font-semibold italic text-[12px] leading-relaxed">
                 "{dailyQuote.quote}"
               </p>

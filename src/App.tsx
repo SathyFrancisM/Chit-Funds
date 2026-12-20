@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useMemo, useCallback, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { Sidebar } from './components/common/Sidebar';
 import { Header } from './components/common/Header';
 import { LocalAuthScreen, InitialAuthScreenNotice } from './components/common/LocalAuthScreen';
@@ -18,6 +18,19 @@ import { deleteChitCompletely, deleteMembershipCompletely } from './services/sup
 import { supabase } from './lib/supabase';
 import { syncManager } from './services/syncManager';
 import { resolveSupabaseAuthState, SupabaseAuthContext } from './services/supabaseauth';
+import {
+  AppRoute,
+  createNavigationUpdate,
+  createRouteHistoryState,
+  DEFAULT_ROUTE,
+  getAppBackAction,
+  isSameRoute,
+  parseRouteFromHash,
+  readRouteHistoryState,
+  resolveInitialRoute,
+  resolvePopStateRoute,
+  routeToHash,
+} from './utils/navigation';
 import {
   ChitScheme,
   CompanyMember,
@@ -55,6 +68,29 @@ const SettingsView = lazy(() =>
   import('./components/settings/SettingsView').then((module) => ({ default: module.SettingsView }))
 );
 
+const getInitialRoute = (): AppRoute => {
+  if (typeof window === 'undefined') return DEFAULT_ROUTE;
+  return resolveInitialRoute({
+    hash: window.location.hash,
+    historyState: window.history.state,
+    savedTab: window.sessionStorage.getItem('app-current-tab'),
+    savedChitId: window.sessionStorage.getItem('app-selected-chit-id'),
+  });
+};
+
+const getHistoryDepth = (): number => {
+  if (typeof window === 'undefined') return 0;
+  return readRouteHistoryState(window.history.state).depth;
+};
+
+const readHistoryState = (): Record<string, unknown> => {
+  if (typeof window === 'undefined') return {};
+  const historyState = window.history.state;
+  return historyState && typeof historyState === 'object'
+    ? (historyState as Record<string, unknown>)
+    : {};
+};
+
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     window.localStorage.getItem('app-theme') === 'dark' ? 'dark' : 'light'
@@ -65,26 +101,13 @@ export function App() {
     window.localStorage.setItem('app-theme', theme);
   }, [theme]);
 
-  // Navigation & View state
-  const [currentTab, setCurrentTab] = useState<string>(() => {
-    const savedTab = window.sessionStorage.getItem('app-current-tab');
-    return savedTab || 'dashboard';
-  });
-  const [selectedChitId, setSelectedChitId] = useState<string | null>(() =>
-    window.sessionStorage.getItem('app-selected-chit-id')
-  );
-
-  useEffect(() => {
-    window.sessionStorage.setItem('app-current-tab', currentTab);
-  }, [currentTab]);
-
-  useEffect(() => {
-    if (selectedChitId) {
-      window.sessionStorage.setItem('app-selected-chit-id', selectedChitId);
-    } else {
-      window.sessionStorage.removeItem('app-selected-chit-id');
-    }
-  }, [selectedChitId]);
+  // Shared browser history navigation state
+  const [route, setRoute] = useState<AppRoute>(() => getInitialRoute());
+  const routeRef = useRef<AppRoute>(route);
+  const navDepthRef = useRef<number>(getHistoryDepth());
+  routeRef.current = route;
+  const currentTab = route.tab;
+  const selectedChitId = route.chitId;
   const [ledgerMemberToOpen, setLedgerMemberToOpen] = useState<string | undefined>();
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
@@ -122,6 +145,97 @@ export function App() {
   const [cashbookTargetChitId, setCashbookTargetChitId] = useState<string | undefined>();
   const [isNotificationDrawerOpen, setIsNotificationDrawerOpen] = useState(false);
   const [deleteSuccessNotice, setDeleteSuccessNotice] = useState('');
+
+  const applyRoute = useCallback((next: AppRoute) => {
+    routeRef.current = next;
+    setRoute(next);
+  }, []);
+
+  const navigate = useCallback((nextRoute: Partial<AppRoute>, options?: { replace?: boolean }) => {
+    if (typeof window === 'undefined') return;
+    const state = readHistoryState();
+    const update = createNavigationUpdate(routeRef.current, nextRoute, state, options);
+    if (!update) return;
+
+    if (options?.replace) {
+      window.history.replaceState(update.state, '', update.hash);
+    } else {
+      window.history.pushState(update.state, '', update.hash);
+    }
+    navDepthRef.current = update.depth;
+    applyRoute(update.route);
+  }, [applyRoute]);
+
+  const resetToDashboard = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const next = DEFAULT_ROUTE;
+    const state = readHistoryState();
+    window.history.replaceState(
+      createRouteHistoryState(state, next, 0),
+      '',
+      routeToHash(next)
+    );
+    navDepthRef.current = 0;
+    applyRoute(next);
+    window.sessionStorage.removeItem('app-current-tab');
+    window.sessionStorage.removeItem('app-selected-chit-id');
+  }, [applyRoute]);
+
+  const handleAppBack = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const action = getAppBackAction(navDepthRef.current, routeRef.current);
+    if (!action) return;
+    if (action.type === 'history-back') {
+      window.history.back();
+      return;
+    }
+
+    const state = readHistoryState();
+    window.history.replaceState(
+      createRouteHistoryState(state, action.route, 0),
+      '',
+      routeToHash(action.route)
+    );
+    navDepthRef.current = 0;
+    applyRoute(action.route);
+  }, [applyRoute]);
+
+  useEffect(() => {
+    window.sessionStorage.setItem('app-current-tab', route.tab);
+    if (route.chitId) {
+      window.sessionStorage.setItem('app-selected-chit-id', route.chitId);
+    } else {
+      window.sessionStorage.removeItem('app-selected-chit-id');
+    }
+  }, [route]);
+
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      const historyState = event.state && typeof event.state === 'object'
+        ? event.state
+        : {};
+      const next = resolvePopStateRoute(historyState, window.location.hash);
+      navDepthRef.current = readRouteHistoryState(historyState).depth;
+      applyRoute(next);
+    };
+
+    const handleHashChange = () => {
+      const hashRoute = parseRouteFromHash(window.location.hash);
+      if (!hashRoute) return;
+      const historyState = window.history.state;
+      const stateRoute = readRouteHistoryState(historyState).route;
+      if (stateRoute && isSameRoute(stateRoute, hashRoute)) return;
+      navDepthRef.current = readRouteHistoryState(historyState).depth;
+      applyRoute(hashRoute);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('hashchange', handleHashChange);
+    };
+  }, [applyRoute]);
 
   // Sync refresh helper
   const reloadData = useCallback(() => {
@@ -212,7 +326,7 @@ export function App() {
               return;
             }
 
-            storageService.setCurrentUser(resolution.user);
+            await storageService.prepareUserSession(resolution.user);
             storageService.syncCompanyProfileFromCloud(resolution.company);
             await syncManager.sync();
           } catch (err) {
@@ -246,9 +360,12 @@ export function App() {
       if (!active) return;
       if (event === 'SIGNED_OUT' || !session) {
         setAuthStatus('unauthenticated');
-        setSelectedChitId(null);
-        window.sessionStorage.removeItem('app-current-tab');
-        window.sessionStorage.removeItem('app-selected-chit-id');
+        resetToDashboard();
+        void storageService.clearUserSessionCache().catch((error: unknown) => {
+          if (import.meta.env.DEV) {
+            console.warn('Could not clear cached user workspace:', error);
+          }
+        });
         setActiveReceiptTx(null);
         setActiveLedgerTarget(null);
         setIsMobileSidebarOpen(false);
@@ -259,19 +376,42 @@ export function App() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [reloadData]);
+  }, [reloadData, resetToDashboard]);
+
+  // Normalize the URL hash and history state once on mount, after any Supabase
+  // auth callback hash has been consumed by the auth effect above.
+  useEffect(() => {
+    const state = readHistoryState();
+    const depth = readRouteHistoryState(state).depth;
+    navDepthRef.current = depth;
+    const current = routeRef.current;
+    window.history.replaceState(
+      createRouteHistoryState(state, current, depth),
+      '',
+      routeToHash(current)
+    );
+  }, []);
 
   const unreadNotificationsCount = useMemo(() => {
     return notifications.filter((n) => !n.is_read).length;
   }, [notifications]);
 
-  const handleAuthenticated = useCallback((context: SupabaseAuthContext) => {
-    storageService.setCurrentUser(context.user);
-    storageService.syncCompanyProfileFromCloud(context.company);
-    reloadData();
-    setAuthError('');
-    setAuthStatus('authenticated');
-    void syncManager.sync();
+  const handleAuthenticated = useCallback(async (context: SupabaseAuthContext) => {
+    try {
+      await storageService.prepareUserSession(context.user);
+      storageService.syncCompanyProfileFromCloud(context.company);
+      reloadData();
+      setAuthError('');
+      setAuthStatus('authenticated');
+      void syncManager.sync();
+    } catch (error) {
+      setAuthError(
+        error instanceof Error
+          ? error.message
+          : 'We could not prepare your workspace. Please try again.'
+      );
+      setAuthStatus('error');
+    }
   }, [reloadData]);
 
   const handleLogout = useCallback(async () => {
@@ -282,14 +422,18 @@ export function App() {
 
     setAuthStatus('unauthenticated');
     setAuthError('');
-    setCurrentTab('dashboard');
-    setSelectedChitId(null);
-    window.sessionStorage.removeItem('app-current-tab');
-    window.sessionStorage.removeItem('app-selected-chit-id');
+    resetToDashboard();
+    try {
+      await storageService.clearUserSessionCache();
+    } catch (error) {
+      if (import.meta.env.DEV) {
+        console.warn('Could not clear cached user workspace:', error);
+      }
+    }
     setActiveReceiptTx(null);
     setActiveLedgerTarget(null);
     setIsMobileSidebarOpen(false);
-  }, []);
+  }, [resetToDashboard]);
 
   // Create Chit with Enrolled Members
   const handleSaveChitWithMembers = async (
@@ -359,11 +503,7 @@ export function App() {
     }
 
     reloadData();
-
-    setSelectedChitId(null);
-    setCurrentTab('chits');
-    window.sessionStorage.removeItem('app-selected-chit-id');
-    window.sessionStorage.setItem('app-current-tab', 'chits');
+    navigate({ tab: 'chits', chitId: null }, { replace: true });
     setDeleteSuccessNotice('Chit deleted successfully.');
     window.setTimeout(() => setDeleteSuccessNotice(''), 4000);
   };
@@ -533,13 +673,10 @@ export function App() {
       <Sidebar
         company={company}
         currentTab={selectedChitId ? 'chits' : currentTab}
-        onSelectTab={(tab) => {
-          setSelectedChitId(null);
-          setCurrentTab(tab);
-        }}
+        onSelectTab={(tab) => navigate({ tab, chitId: null })}
         currentUser={currentUser}
         unreadCount={unreadNotificationsCount}
-        onOpenProfile={() => setCurrentTab('profile')}
+        onOpenProfile={() => navigate({ tab: 'profile', chitId: null })}
         isMobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
@@ -551,7 +688,7 @@ export function App() {
           onToggleMobileSidebar={() => setIsMobileSidebarOpen(!isMobileSidebarOpen)}
           onOpenNotifications={() => setIsNotificationDrawerOpen(true)}
           unreadCount={unreadNotificationsCount}
-          onOpenProfile={() => setCurrentTab('profile')}
+          onOpenProfile={() => navigate({ tab: 'profile', chitId: null })}
           currentUser={currentUser}
           onLogout={handleLogout}
           searchQuery={globalSearch}
@@ -568,7 +705,7 @@ export function App() {
             <ChitDetailWorkspace
               key={activeChitInstance.id}
               chit={activeChitInstance}
-              onBack={() => setSelectedChitId(null)}
+              onBack={handleAppBack}
               onDeleteChit={handleDeleteChit}
               allMembers={members}
               memberships={memberships}
@@ -613,8 +750,8 @@ export function App() {
                 setPaymentPreselectedMember(undefined);
                 setIsRecordPaymentOpen(true);
               }}
-              onSelectChit={(chitId) => setSelectedChitId(chitId)}
-              onNavigateTab={(tab) => setCurrentTab(tab)}
+              onSelectChit={(chitId) => navigate({ tab: 'chits', chitId })}
+              onNavigateTab={(tab) => navigate({ tab, chitId: null })}
               onViewReceipt={(tx) => setActiveReceiptTx(tx)}
             />
           ) : currentTab === 'chits' ? (
@@ -622,7 +759,7 @@ export function App() {
               schemes={schemes}
               memberships={memberships}
               transactions={transactions}
-              onSelectChit={(chitId) => setSelectedChitId(chitId)}
+              onSelectChit={(chitId) => navigate({ tab: 'chits', chitId })}
               onOpenCreateChit={() => setIsCreateChitOpen(true)}
             />
           ) : currentTab === 'ledger' ? (
@@ -664,9 +801,8 @@ export function App() {
                 setIsRecordPaymentOpen(true);
               }}
               onOpenMemberLedger={(memberId) => {
-                setSelectedChitId(null);
                 setLedgerMemberToOpen(memberId);
-                setCurrentTab('ledger');
+                navigate({ tab: 'ledger', chitId: null });
               }}
             />
           ) : currentTab === 'cashbook' ? (
@@ -695,7 +831,7 @@ export function App() {
               company={company}
               currentUser={currentUser}
               initialTab="profile"
-              onBack={() => setCurrentTab('dashboard')}
+              onBack={handleAppBack}
               onLogout={handleLogout}
               onUpdateCompany={(updated) => {
                 storageService.updateCompanyProfile(updated);
@@ -707,7 +843,7 @@ export function App() {
               company={company}
               currentUser={currentUser}
               initialTab="language"
-              onBack={() => setCurrentTab('dashboard')}
+              onBack={handleAppBack}
               onLogout={handleLogout}
               onUpdateCompany={(updated) => {
                 storageService.updateCompanyProfile(updated);
@@ -727,7 +863,7 @@ export function App() {
         existingMembers={members}
         onSaveChitWithMembers={handleSaveChitWithMembers}
         onChitCreated={(newChitId) => {
-          setSelectedChitId(newChitId);
+          navigate({ tab: 'chits', chitId: newChitId });
         }}
       />
 
@@ -871,7 +1007,8 @@ export function App() {
         }}
         onSelectNotification={(item) => {
           if (item.chit_id) {
-            setSelectedChitId(item.chit_id);
+            navigate({ tab: 'chits', chitId: item.chit_id });
+            setIsNotificationDrawerOpen(false);
           }
         }}
       />

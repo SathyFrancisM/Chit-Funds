@@ -43,6 +43,7 @@ export type ChitStatus = 'draft' | 'active' | 'completed' | 'cancelled';
 export interface ChitScheme {
   id: string;
   company_id: string;
+  owner_user_id?: string;
   name: string;
   scheme_code: string;
   start_date: string; // YYYY-MM-DD
@@ -203,6 +204,7 @@ export interface NotificationItem {
   message: string;
   type: 'reminder' | 'overdue' | 'maturity' | 'audit' | 'system' | 'info' | 'warning' | 'alert';
   company_id?: string;
+  user_id?: string;
   link?: string;
   chit_id?: string;
   chit_name?: string;

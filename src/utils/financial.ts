@@ -11,6 +11,7 @@ import {
   PaymentMethod,
   isElectronicPaymentMethod,
 } from '../types';
+import { getDailyInspiration } from './dailyInspiration';
 
 /**
  * Format currency in Indian numbering system (e.g., ₹25,00,000)
@@ -584,27 +585,9 @@ export function calculateChitMetrics(
  * by day of the year (never randomly re-rendering)
  */
 export function getDailyMotivationalQuote(date = new Date()): { quote: string; author: string } {
-  const quotes = [
-    { quote: "A small saving today is the cornerstone of great security tomorrow.", author: "Chanakya (Arthashastra)" },
-    { quote: "Discipline in financial record-keeping builds the foundation of trust and prosperity.", author: "Warren Buffett" },
-    { quote: "Trust is earned when actions meet commitments every single month.", author: "Financial Wisdom" },
-    { quote: "Mutual credit and community trust turn collective savings into empowered growth.", author: "Indian Chit Fund Heritage" },
-    { quote: "He who looks after the small pennies will never have to worry about the millions.", author: "Proverb" },
-    { quote: "Consistency in collection is the lifeblood of a healthy chit fund company.", author: "Operations Rule" },
-    { quote: "Integrity in accounts is the highest virtue of an entrepreneur.", author: "M. K. Gandhi" },
-    { quote: "A rupee saved and pooled systematically compounds into life-changing opportunities.", author: "Financial Principle" },
-    { quote: "Punctuality in payments creates an unshakeable reputation in business.", author: "Commerce Adage" },
-    { quote: "Clarity in financial ledgers dispels all ambiguity and preserves long-term harmony.", author: "Accounting Canon" },
-    { quote: "The secret to financial success is simple: track every single transaction with diligence.", author: "B. Franklin" },
-    { quote: "Community-driven finance is the oldest and most resilient form of cooperative prosperity.", author: "Economic Thought" },
-  ];
-
-  // Deterministic calculation by day of the year
-  const startOfYear = new Date(date.getFullYear(), 0, 0);
-  const diff = date.getTime() - startOfYear.getTime();
-  const oneDay = 1000 * 60 * 60 * 24;
-  const dayOfYear = Math.floor(diff / oneDay);
-
-  const index = Math.abs(dayOfYear) % quotes.length;
-  return quotes[index];
+  const inspiration = getDailyInspiration(date);
+  return {
+    quote: inspiration.english,
+    author: inspiration.authorEnglish,
+  };
 }

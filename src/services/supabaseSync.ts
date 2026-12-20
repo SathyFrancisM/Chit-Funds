@@ -391,10 +391,15 @@ export async function pullMembersAndMerge(companyId: string): Promise<void> {
 // ============================================================================
 // STEP 6 — Sync Chit Schemes, Memberships & Installment Schedules
 // ============================================================================
-export async function pushSchemesToSupabase(companyId: string): Promise<void> {
+export async function pushSchemesToSupabase(
+  companyId: string,
+  authenticatedUserId?: string
+): Promise<void> {
+  const userId = authenticatedUserId || (await getAuthenticatedCompanyId()).userId;
   const localSchemes = storageService.getSchemes();
 
   for (const scheme of localSchemes) {
+    if (scheme.owner_user_id && scheme.owner_user_id !== userId) continue;
     const mapping = storageService.getSyncMapping('chit_scheme', scheme.id);
     const needsPush =
       !mapping ||
@@ -406,7 +411,9 @@ export async function pushSchemesToSupabase(companyId: string): Promise<void> {
 
     try {
       let cloudSchemeId: string | null = null;
-      const payload = {
+      // Never send owner_user_id on update: RLS and the ownership trigger keep
+      // legacy shared rows shared and prevent ownership transfer.
+      const updatePayload = {
         company_id: companyId,
         name: scheme.name,
         scheme_code: scheme.scheme_code,
@@ -425,11 +432,16 @@ export async function pushSchemesToSupabase(companyId: string): Promise<void> {
         status: scheme.status || 'active',
         updated_at: scheme.updated_at || new Date().toISOString(),
       };
+      const insertPayload = {
+        ...updatePayload,
+        owner_user_id: userId,
+        created_at: scheme.created_at || new Date().toISOString(),
+      };
 
       if (knownCloudId) {
         const { data: updateData, error: updateError } = await supabase
           .from('chit_schemes')
-          .update(payload)
+          .update(updatePayload)
           .eq('id', knownCloudId)
           .eq('company_id', companyId)
           .select('id')
@@ -461,14 +473,14 @@ export async function pushSchemesToSupabase(companyId: string): Promise<void> {
           cloudSchemeId = existingByCode.id;
           const { error: updateError } = await supabase
             .from('chit_schemes')
-            .update(payload)
+            .update(updatePayload)
             .eq('id', cloudSchemeId)
             .eq('company_id', companyId);
           if (updateError) throw new Error(updateError.message);
         } else {
           const { data: inserted, error: insertError } = await supabase
             .from('chit_schemes')
-            .insert({ ...payload, created_at: scheme.created_at || new Date().toISOString() })
+            .insert(insertPayload)
             .select('id')
             .single();
           if (insertError) {
@@ -484,7 +496,7 @@ export async function pushSchemesToSupabase(companyId: string): Promise<void> {
                 cloudSchemeId = conflictRow.id;
                 const { error: conflictUpdateError } = await supabase
                   .from('chit_schemes')
-                  .update(payload)
+                  .update(updatePayload)
                   .eq('id', cloudSchemeId)
                   .eq('company_id', companyId);
                 if (conflictUpdateError) throw new Error(conflictUpdateError.message);
@@ -546,8 +558,11 @@ async function syncInstallmentSchedulesForScheme(
 }
 
 export async function deleteChitFromSupabase(localChitId: string): Promise<void> {
-  const { companyId } = await getAuthenticatedCompanyId();
+  const { companyId, userId } = await getAuthenticatedCompanyId();
   const localScheme = storageService.getSchemeById(localChitId);
+  if (localScheme?.owner_user_id && localScheme.owner_user_id !== userId) {
+    throw new Error('You can only delete chits owned by your account.');
+  }
   const mapping = storageService.getSyncMapping('chit_scheme', localChitId);
 
   const idCandidates = new Set<string>();
@@ -559,7 +574,7 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
   for (const candidateId of idCandidates) {
     const { data: scheme, error: schemeLookupError } = await supabase
       .from('chit_schemes')
-      .select('id')
+      .select('id, owner_user_id')
       .eq('id', candidateId)
       .eq('company_id', companyId)
       .maybeSingle();
@@ -567,7 +582,10 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     if (schemeLookupError) {
       throw new Error(`Failed to verify the chit before deletion: ${schemeLookupError.message}`);
     }
-    if (scheme?.id) {
+    if (
+      scheme?.id &&
+      (!scheme.owner_user_id || String(scheme.owner_user_id) === userId)
+    ) {
       cloudChitId = scheme.id;
       break;
     }
@@ -577,7 +595,7 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
   if (!cloudChitId && localScheme?.scheme_code) {
     const { data: schemeByCode, error: codeLookupError } = await supabase
       .from('chit_schemes')
-      .select('id')
+      .select('id, owner_user_id')
       .eq('company_id', companyId)
       .eq('scheme_code', localScheme.scheme_code)
       .maybeSingle();
@@ -585,7 +603,10 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     if (codeLookupError) {
       throw new Error(`Failed to verify the chit before deletion: ${codeLookupError.message}`);
     }
-    if (schemeByCode?.id) {
+    if (
+      schemeByCode?.id &&
+      (!schemeByCode.owner_user_id || String(schemeByCode.owner_user_id) === userId)
+    ) {
       cloudChitId = schemeByCode.id;
     }
   }
@@ -767,7 +788,11 @@ export async function deleteMembershipCompletely(membershipId: string): Promise<
   await storageService.flush();
 }
 
-export async function pullSchemesAndMerge(companyId: string): Promise<void> {
+export async function pullSchemesAndMerge(
+  companyId: string,
+  authenticatedUserId?: string
+): Promise<void> {
+  const userId = authenticatedUserId || (await getAuthenticatedCompanyId()).userId;
   const { data: cloudSchemes, error } = await supabase
     .from('chit_schemes')
     .select('*')
@@ -778,8 +803,13 @@ export async function pullSchemesAndMerge(companyId: string): Promise<void> {
     throw new Error(`Could not pull chit schemes: ${error.message}`);
   }
 
+  const visibleCloudSchemes = (cloudSchemes || []).filter((row) => {
+    const ownerId = row.owner_user_id ? String(row.owner_user_id) : null;
+    return !ownerId || ownerId === userId;
+  });
+
   const localSchemes = storageService.getSchemes();
-  const cloudIds = new Set((cloudSchemes || []).map((scheme) => scheme.id as string));
+  const cloudIds = new Set(visibleCloudSchemes.map((scheme) => scheme.id as string));
 
   for (const localScheme of localSchemes) {
     const mapping = storageService.getSyncMapping('chit_scheme', localScheme.id);
@@ -798,10 +828,11 @@ export async function pullSchemesAndMerge(companyId: string): Promise<void> {
   const byId = new Map(remainingLocalSchemes.map((s) => [s.id, s]));
   const byCode = new Map(remainingLocalSchemes.map((s) => [s.scheme_code.toLowerCase(), s]));
 
-  for (const row of cloudSchemes || []) {
+  for (const row of visibleCloudSchemes) {
     const cloudScheme: ChitScheme = {
       id: row.id,
       company_id: row.company_id,
+      owner_user_id: row.owner_user_id ? String(row.owner_user_id) : undefined,
       name: row.name,
       scheme_code: row.scheme_code,
       start_date: row.start_date,
@@ -1466,6 +1497,7 @@ export async function syncAuditLogs(
     .from('audit_logs')
     .select('*')
     .eq('company_id', companyId)
+    .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(200);
 
@@ -1504,18 +1536,33 @@ export async function syncAuditLogs(
 
 export async function syncNotifications(
   companyId: string,
-  options: { push?: boolean; pull?: boolean } = {}
+  options: { push?: boolean; pull?: boolean } = {},
+  authenticatedUserId?: string
 ): Promise<void> {
   const shouldPush = options.push !== false;
   const shouldPull = options.pull !== false;
+  const userId = authenticatedUserId || (await getAuthenticatedCompanyId()).userId;
   const localNotifications = storageService.getNotifications();
 
   if (shouldPush) {
     for (const notif of localNotifications) {
+      if (notif.user_id && notif.user_id !== userId) continue;
       const mapping = storageService.getSyncMapping('notification', notif.id);
       if (mapping?.sync_status === 'synced') continue;
 
-      const cloudChitId = notif.chit_id ? resolveCloudId('chit_scheme', notif.chit_id) : null;
+      let cloudChitId: string | null = null;
+      if (notif.chit_id) {
+        const schemeMapping = storageService.getSyncMapping('chit_scheme', notif.chit_id);
+        cloudChitId = resolveCloudId('chit_scheme', notif.chit_id);
+        if (!cloudChitId || schemeMapping?.sync_status !== 'synced') {
+          storageService.markEntityFailed(
+            'notification',
+            notif.id,
+            'Waiting for parent chit scheme to sync first.'
+          );
+          continue;
+        }
+      }
       const cloudMemberId = notif.member_id ? resolveCloudId('company_member', notif.member_id) : null;
       const payload = {
         is_read: Boolean(notif.is_read),
@@ -1538,6 +1585,7 @@ export async function syncNotifications(
             .from('notifications')
             .insert({
               company_id: companyId,
+              user_id: userId,
               title: notif.title,
               message: notif.message,
               category: notif.type || 'info',
@@ -1577,7 +1625,20 @@ export async function syncNotifications(
   }
 
   const current = [...storageService.getNotifications()];
-  const cloudNotifIds = new Set((cloudNotifs || []).map((row) => String(row.id)));
+  const ownedChitIds = new Set(storageService.getSchemes().map((scheme) => scheme.id));
+  const cloudNotifRows = (cloudNotifs || []).filter((row) => {
+    const rowUserId = row.user_id ? String(row.user_id) : null;
+    if (rowUserId && rowUserId !== userId) return false;
+    if (row.chit_id) {
+      const localChitId = resolveLocalId('chit_scheme', String(row.chit_id));
+      if (!ownedChitIds.has(localChitId)) return false;
+    } else if (!rowUserId) {
+      // Legacy global notifications without owner/chit are never surfaced.
+      return false;
+    }
+    return true;
+  });
+  const cloudNotifIds = new Set(cloudNotifRows.map((row) => String(row.id)));
   const byId = new Map(current.map((n) => [n.id, n]));
 
   // Remove cached synced notifications that were deleted remotely; local-only pending
@@ -1594,7 +1655,7 @@ export async function syncNotifications(
     }
   }
 
-  for (const row of cloudNotifs || []) {
+  for (const row of cloudNotifRows) {
     const mappedLocalId = resolveLocalId('notification', row.id);
     const existing = byId.get(mappedLocalId) || byId.get(row.id);
     const existingMapping = existing
@@ -1604,6 +1665,7 @@ export async function syncNotifications(
     const notifItem: NotificationItem = {
       id: existing?.id || row.id,
       company_id: row.company_id,
+      user_id: row.user_id ? String(row.user_id) : userId,
       title: row.title,
       message: row.message,
       type: (row.type || row.category || 'info') as NotificationItem['type'],
@@ -1641,11 +1703,11 @@ export async function pushAllPendingToSupabase(): Promise<void> {
   const { userId, companyId } = await getAuthenticatedCompanyId();
   await pushCompanyProfileToSupabase(companyId);
   await pushMembersToSupabase(companyId);
-  await pushSchemesToSupabase(companyId);
+  await pushSchemesToSupabase(companyId, userId);
   await pushMembershipsToSupabase();
   await pushTransactionsToSupabase(companyId);
   await syncAuditLogs(companyId, userId, { push: true, pull: false });
-  await syncNotifications(companyId, { push: true, pull: false });
+  await syncNotifications(companyId, { push: true, pull: false }, userId);
   await storageService.flush();
 }
 
@@ -1654,11 +1716,11 @@ export async function pullAllFromSupabase(): Promise<void> {
 
   await syncCompanyFromSupabase();
   await pullMembersAndMerge(companyId);
-  await pullSchemesAndMerge(companyId);
+  await pullSchemesAndMerge(companyId, userId);
   await pullMembershipsAndMerge(companyId);
   await pullTransactionsAndMerge(companyId);
   await syncAuditLogs(companyId, userId, { push: false, pull: true });
-  await syncNotifications(companyId, { push: false, pull: true });
+  await syncNotifications(companyId, { push: false, pull: true }, userId);
 
   await storageService.flush();
 }

@@ -11,6 +11,7 @@ import { CompanyProfile, UserProfile } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
 import { storageService } from '../../services/storage';
 import { BRAND_NAME } from '../../utils/brand';
+import { BackButton } from '../common/BackButton';
 
 interface SettingsViewProps {
   company: CompanyProfile;
@@ -88,11 +89,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      {onBack && (
-        <button type="button" onClick={onBack} className="flex items-center gap-1 text-sm font-semibold text-neutral-700">
-          <span aria-hidden="true">←</span> {t('Back')}
-        </button>
-      )}
+      {onBack && <BackButton onClick={onBack} />}
       <h1 className="text-xl font-bold text-neutral-950 sm:text-2xl">{t(initialTab === 'profile' ? 'Profile' : 'Settings')}</h1>
 
       <div className="flex gap-2 overflow-x-auto rounded-xl border border-neutral-200 bg-white p-2">

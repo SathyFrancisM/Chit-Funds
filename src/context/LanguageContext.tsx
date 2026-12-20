@@ -1,6 +1,10 @@
-import React, { createContext, useContext, useState, useMemo, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useMemo, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { storageService } from '../services/storage';
 import { appendTamilMessageFooter } from '../utils/whatsappTemplates';
+import {
+  DailyInspiration,
+  getDailyInspiration,
+} from '../utils/dailyInspiration';
 
 export type SupportedLanguage = 'en' | 'ta';
 
@@ -9,35 +13,39 @@ export interface MotivationalQuote {
   author: string;
 }
 
-export const ENGLISH_QUOTES: MotivationalQuote[] = [
-  { quote: "A small saving today is the cornerstone of great security tomorrow.", author: "Chanakya (Arthashastra)" },
-  { quote: "Discipline in financial record-keeping builds the foundation of trust and prosperity.", author: "Warren Buffett" },
-  { quote: "Trust is earned when actions meet commitments every single month.", author: "Financial Wisdom" },
-  { quote: "Mutual credit and community trust turn collective savings into empowered growth.", author: "Indian Chit Fund Heritage" },
-  { quote: "He who looks after the small pennies will never have to worry about the millions.", author: "Proverb" },
-  { quote: "Consistency in collection is the lifeblood of a healthy chit fund company.", author: "Operations Rule" },
-  { quote: "Integrity in accounts is the highest virtue of an entrepreneur.", author: "M. K. Gandhi" },
-  { quote: "A rupee saved and pooled systematically compounds into life-changing opportunities.", author: "Financial Principle" },
-  { quote: "Punctuality in payments creates an unshakeable reputation in business.", author: "Commerce Adage" },
-  { quote: "Clarity in financial ledgers dispels all ambiguity and preserves long-term harmony.", author: "Accounting Canon" },
-  { quote: "The secret to financial success is simple: track every single transaction with diligence.", author: "B. Franklin" },
-  { quote: "Community-driven finance is the oldest and most resilient form of cooperative prosperity.", author: "Economic Thought" },
-];
+interface StoredInspirationSelection {
+  dateKey: string;
+  index: number;
+}
 
-export const TAMIL_QUOTES: MotivationalQuote[] = [
-  { quote: "சிறுகச் சேமித்து முறைப்படி முதலீடு செய்வதே பெருஞ்செல்வத்தின் தொடக்கம்.", author: "சாணக்கியர் (அர்த்தசாஸ்திரம்)" },
-  { quote: "துல்லியமான கணக்குப் பதிவேடு தேவையற்ற குழப்பங்களைத் தவிர்த்து வாடிக்கையாளர் நம்பிக்கையை வளர்க்கும்.", author: "வாரன் பஃபெட்" },
-  { quote: "வாக்குறுதிகளை மாதாந்தோறும் தவறாமல் நிறைவேற்றுவதே நம்பிக்கையின் அடித்தளம்.", author: "நிதி ஞானம்" },
-  { quote: "பரஸ்பர நம்பிக்கையும் கூட்டுச் சேமிப்பும் சமுதாயத்தை வலிமைப்படுத்தும் மூலதனம்.", author: "சீட்டு நிதி பாரம்பரியம்" },
-  { quote: "சிறு துளி பெரு வெள்ளம்; முறையான சிறு சேமிப்பே எதிர்காலத்தைப் பாதுகாக்கும் கவசம்.", author: "தமிழ் பழமொழி" },
-  { quote: "ஒழுங்கான மாதாந்திர வசூலே கூட்டு நிதியின் நிலைத்தன்மைக்கு உயிர்நாடி.", author: "நிதி மேலாண்மை விதி" },
-  { quote: "கணக்கில் நேர்மையும் ஒழுக்கமும் கொண்ட வணிகமே தலைமுறை கடந்து நிலைத்து நிற்கும்.", author: "அண்ணல் காந்தியடிகள்" },
-  { quote: "கூட்டாகச் சேர்க்கும் சிறு சேமிப்பும் பெரும் வாழ்க்கை வாய்ப்புகளை உருவாக்கித் தரும்.", author: "பொருளாதாரத் தத்துவம்" },
-  { quote: "தவணைத் தொகையை உரிய நாளில் செலுத்துவது சமூகத்தில் நன்மதிப்பை உருவாக்கும்.", author: "வணிக நெறி" },
-  { quote: "தெளிவான கணக்கு வழக்குகளே நீண்டகால நல்லுறவுக்கும் வளர்ச்சிக்கும் அடிப்படை.", author: "கணக்கியல் மரபு" },
-  { quote: "நாள்தோறும் வரவு செலவுகளைத் துல்லியமாகக் கண்காணிப்பதே நிதி வெற்றியின் ரகசியம்.", author: "பெஞ்சமின் பிராங்க்ளின்" },
-  { quote: "சமுதாயம் சார்ந்த கூட்டு நிதி முறையே மக்கள் பொருளாதாரத்தின் மிகச் சிறந்த வடிவம்.", author: "பொருளாதார சிந்தனை" },
-];
+export const resolveDailyInspiration = (
+  date = new Date()
+): DailyInspiration => {
+  // Always derive the canonical quote from the date key so every device and
+  // every render agrees. Preferences only record the selection for reuse; a
+  // stale or mismatched cached index can never change today's quote.
+  const today = getDailyInspiration(date);
+  try {
+    const cached = storageService.getPreference<StoredInspirationSelection | null>(
+      'daily_inspiration_selection',
+      null
+    );
+    if (
+      !cached ||
+      cached.dateKey !== today.dateKey ||
+      cached.index !== today.index
+    ) {
+      storageService.setPreference('daily_inspiration_selection', {
+        dateKey: today.dateKey,
+        index: today.index,
+      });
+    }
+  } catch {
+    // Fall back to the deterministic catalog selection if preferences are unavailable.
+  }
+  return today;
+};
+
 
 export const TRANSLATIONS: Record<SupportedLanguage, Record<string, string>> = {
   en: {
@@ -868,6 +876,7 @@ interface LanguageContextType {
   language: SupportedLanguage;
   setLanguage: (lang: SupportedLanguage) => void;
   t: (keyOrText: string, defaultText?: string) => string;
+  getInspiration: () => DailyInspiration;
   getQuote: (date?: Date) => MotivationalQuote;
   getWinnerWhatsAppMessage: () => string;
   translateStatus: (status: string) => string;
@@ -880,7 +889,11 @@ const LanguageContext = createContext<LanguageContextType>({
   language: 'en',
   setLanguage: () => {},
   t: (keyOrText, defaultText) => defaultText || keyOrText,
-  getQuote: () => ENGLISH_QUOTES[0],
+  getInspiration: () => getDailyInspiration(),
+  getQuote: () => {
+    const inspiration = getDailyInspiration();
+    return { quote: inspiration.english, author: inspiration.authorEnglish };
+  },
   getWinnerWhatsAppMessage: () => TRANSLATIONS.en.whatsapp_winner_msg,
   translateStatus: (s) => s,
   translateRole: (r) => r,
@@ -952,18 +965,23 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
     };
   }, [language]);
 
-  const getQuote = useMemo(() => {
-    return (date = new Date()): MotivationalQuote => {
-      const startOfYear = new Date(date.getFullYear(), 0, 0);
-      const diff = date.getTime() - startOfYear.getTime();
-      const oneDay = 1000 * 60 * 60 * 24;
-      const dayOfYear = Math.floor(diff / oneDay);
+  const inspirationRef = useRef<DailyInspiration | null>(null);
+  const getInspiration = useCallback((): DailyInspiration => {
+    const today = getDailyInspiration();
+    if (inspirationRef.current?.dateKey === today.dateKey) {
+      return inspirationRef.current;
+    }
+    const resolved = resolveDailyInspiration();
+    inspirationRef.current = resolved;
+    return resolved;
+  }, []);
 
-      const quotesList = language === 'ta' ? TAMIL_QUOTES : ENGLISH_QUOTES;
-      const index = Math.abs(dayOfYear) % quotesList.length;
-      return quotesList[index];
-    };
-  }, [language]);
+  const getQuote = useCallback((date?: Date): MotivationalQuote => {
+    const inspiration = date ? getDailyInspiration(date) : getInspiration();
+    return language === 'ta'
+      ? { quote: inspiration.tamil, author: inspiration.authorTamil }
+      : { quote: inspiration.english, author: inspiration.authorEnglish };
+  }, [getInspiration, language]);
 
   const getWinnerWhatsAppMessage = useMemo(() => {
     return (): string => {
@@ -1108,6 +1126,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
         language,
         setLanguage,
         t,
+        getInspiration,
         getQuote,
         getWinnerWhatsAppMessage,
         translateStatus: (s) => translateStatus(s, language),

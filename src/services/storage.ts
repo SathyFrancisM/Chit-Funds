@@ -22,6 +22,7 @@ import { formatPaymentMethod, generateInstallmentSchedule, normalizePhoneNumber 
 import { assertChitConfiguration, MAX_CHIT_MEMBERS } from '../utils/chitRules';
 import { BRAND_NAME } from '../utils/brand';
 import { COLLECTIONS, LocalCollection, LocalSnapshot, localDatabase } from './localDatabase';
+import { isUuid } from '../utils/uuid';
 
 
 const STORAGE_KEY_PREFIX = 'chitflow_v2_';
@@ -144,6 +145,38 @@ class StorageService {
     this.scheduleFlush();
   }
 
+  private getActiveOwnerId(): string | null {
+    const user = this.get<UserProfile | undefined>('current_user', undefined);
+    return user && isUuid(user.id) ? user.id : null;
+  }
+
+  private getVisibleSchemeIds(): Set<string> {
+    return new Set(this.getSchemes().map((scheme) => scheme.id));
+  }
+
+  private clearUserScopedState(): void {
+    const userScopedCollections: LocalCollection[] = [
+      'schemes',
+      'memberships',
+      'transactions',
+      'installment_schedules',
+      'transaction_allocations',
+      'shuffle_winners',
+      'notifications',
+      'audit_logs',
+      'reminder_history',
+    ];
+
+    userScopedCollections.forEach((collection) => {
+      this.set(collection, []);
+    });
+
+    const retainedMappings = this.getSyncMappings().filter(
+      (mapping) => mapping.entity_type === 'company_profile' || mapping.entity_type === 'company_member'
+    );
+    this.set('sync_mappings', retainedMappings);
+  }
+
   public async initializeLocalDatabase(): Promise<void> {
     const databaseSnapshot = await localDatabase.initialize();
     const wasMigrated = await localDatabase.wasMigrated();
@@ -172,7 +205,24 @@ class StorageService {
     snapshot.memberships = snapshot.memberships || [];
     snapshot.transactions = snapshot.transactions || [];
     snapshot.audit_logs = snapshot.audit_logs || [];
-    snapshot.notifications = snapshot.notifications || [];
+    snapshot.notifications = (snapshot.notifications as NotificationItem[] || []).map((notification) => {
+      const next = { ...notification };
+      if (!next.chit_id && next.link) {
+        const match = next.link.match(/\/chits\/([^/?#]+)/);
+        if (match) {
+          try {
+            next.chit_id = decodeURIComponent(match[1]);
+          } catch {
+            next.chit_id = match[1];
+          }
+        }
+      }
+      const currentUser = snapshot.current_user as UserProfile | undefined;
+      if (!next.user_id && currentUser && isUuid(currentUser.id)) {
+        next.user_id = currentUser.id;
+      }
+      return next;
+    });
     snapshot.whatsapp_templates = snapshot.whatsapp_templates || DEFAULT_WHATSAPP_TEMPLATES;
     snapshot.reminder_history = snapshot.reminder_history || [];
     snapshot.shuffle_winners = snapshot.shuffle_winners || [];
@@ -512,23 +562,42 @@ class StorageService {
   }
 
   public setSchemesFromCloud(schemes: ChitScheme[]): void {
-    this.set('schemes', schemes);
+    const ownerId = this.getActiveOwnerId();
+    const visible = ownerId
+      ? schemes.filter((scheme) => !scheme.owner_user_id || scheme.owner_user_id === ownerId)
+      : schemes;
+    this.set('schemes', visible);
   }
 
   public setMembershipsFromCloud(memberships: ChitMembership[]): void {
-    this.set('memberships', memberships);
+    const visibleSchemeIds = this.getVisibleSchemeIds();
+    this.set(
+      'memberships',
+      memberships.filter((membership) => visibleSchemeIds.has(membership.chit_id))
+    );
   }
 
   public setTransactionsFromCloud(transactions: FinancialTransaction[]): void {
-    this.set('transactions', transactions);
+    const visibleSchemeIds = this.getVisibleSchemeIds();
+    this.set(
+      'transactions',
+      transactions.filter((transaction) => visibleSchemeIds.has(transaction.chit_id))
+    );
   }
 
   public setAuditLogsFromCloud(logs: AuditLog[]): void {
-    this.set('audit_logs', logs.slice(0, 200));
+    const ownerId = this.getActiveOwnerId();
+    const visible = ownerId ? logs.filter((log) => log.user_id === ownerId) : logs;
+    this.set('audit_logs', visible.slice(0, 200));
   }
 
   public setNotificationsFromCloud(notifications: NotificationItem[]): void {
-    this.set('notifications', notifications.slice(0, 100));
+    const ownerId = this.getActiveOwnerId();
+    const visibleSchemeIds = this.getVisibleSchemeIds();
+    const visible = notifications.filter((notification) =>
+      this.isNotificationVisible(notification, ownerId, visibleSchemeIds)
+    );
+    this.set('notifications', visible.slice(0, 100));
   }
 
   public setUsersFromCloud(users: UserProfile[]): void {
@@ -544,6 +613,38 @@ class StorageService {
 
   public setCurrentUser(user: UserProfile): void {
     this.set('current_user', user);
+  }
+
+  /**
+   * Prepares the SQLite cache for an authenticated Supabase user. If the
+   * device cache belonged to another account, user-owned chit data is cleared
+   * before the next pull so no other user's financial records can be shown.
+   * Company profile, users, member directory, templates and preferences remain.
+   */
+  public async prepareUserSession(user: UserProfile): Promise<boolean> {
+    const storedOwner = this.getPreference<string>('cache_owner_user_id', '');
+    const previousUser = this.get<UserProfile | undefined>('current_user', undefined);
+    const previousOwner =
+      storedOwner || (previousUser && isUuid(previousUser.id) ? previousUser.id : '');
+    this.setCurrentUser(user);
+
+    if (previousOwner && previousOwner !== user.id) {
+      this.clearUserScopedState();
+      this.setPreference('cache_owner_user_id', user.id);
+      await this.flush();
+      return true;
+    }
+
+    if (storedOwner !== user.id) {
+      this.setPreference('cache_owner_user_id', user.id);
+    }
+    return false;
+  }
+
+  public async clearUserSessionCache(): Promise<void> {
+    this.clearUserScopedState();
+    this.setPreference('cache_owner_user_id', '');
+    await this.flush();
   }
 
   public getAllUsers(): UserProfile[] {
@@ -635,7 +736,10 @@ class StorageService {
 
   // Schemes
   public getSchemes(): ChitScheme[] {
-    return this.get<ChitScheme[]>('schemes', []);
+    const all = this.get<ChitScheme[]>('schemes', []);
+    const ownerId = this.getActiveOwnerId();
+    if (!ownerId) return all;
+    return all.filter((scheme) => !scheme.owner_user_id || scheme.owner_user_id === ownerId);
   }
 
   public getInstallmentSchedules(chitId?: string): InstallmentScheduleItem[] {
@@ -671,6 +775,7 @@ class StorageService {
       ...data,
       id: `chit-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       company_id: company.id,
+      owner_user_id: this.getActiveOwnerId() || undefined,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -734,6 +839,7 @@ class StorageService {
       ...schemeData,
       id: chitId,
       company_id: company.id,
+      owner_user_id: this.getActiveOwnerId() || undefined,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -815,6 +921,7 @@ class StorageService {
     const updated: ChitScheme = {
       ...schemes[index],
       ...data,
+      owner_user_id: schemes[index].owner_user_id,
       updated_at: new Date().toISOString(),
     };
 
@@ -865,7 +972,9 @@ class StorageService {
   // Memberships
   public getMemberships(chitId?: string): ChitMembership[] {
     const all = this.get<ChitMembership[]>('memberships', []);
-    return chitId ? all.filter((m) => m.chit_id === chitId) : all;
+    const visibleSchemeIds = this.getVisibleSchemeIds();
+    const visible = all.filter((membership) => visibleSchemeIds.has(membership.chit_id));
+    return chitId ? visible.filter((m) => m.chit_id === chitId) : visible;
   }
 
   public assignMemberToScheme(
@@ -997,7 +1106,9 @@ class StorageService {
   // Financial Transactions
   public getTransactions(chitId?: string): FinancialTransaction[] {
     const all = this.get<FinancialTransaction[]>('transactions', []);
-    return chitId ? all.filter((t) => t.chit_id === chitId) : all;
+    const visibleSchemeIds = this.getVisibleSchemeIds();
+    const visible = all.filter((transaction) => visibleSchemeIds.has(transaction.chit_id));
+    return chitId ? visible.filter((t) => t.chit_id === chitId) : visible;
   }
 
   public recordPayment(params: {
@@ -1309,7 +1420,10 @@ class StorageService {
 
   // Audit Logs
   public getAuditLogs(): AuditLog[] {
-    return this.get<AuditLog[]>('audit_logs', []);
+    const all = this.get<AuditLog[]>('audit_logs', []);
+    const ownerId = this.getActiveOwnerId();
+    if (!ownerId) return all;
+    return all.filter((log) => log.user_id === ownerId);
   }
 
   public logAudit(action: string, entity_type: string, entity_id: string, details: string): void {
@@ -1335,25 +1449,65 @@ class StorageService {
   }
 
   // Notifications
+  private isNotificationVisible(
+    notification: NotificationItem,
+    ownerId: string | null,
+    visibleSchemeIds: Set<string>
+  ): boolean {
+    if (!ownerId) return true;
+    if (notification.chit_id && !visibleSchemeIds.has(notification.chit_id)) return false;
+    if (notification.user_id) return notification.user_id === ownerId;
+    if (notification.chit_id) return visibleSchemeIds.has(notification.chit_id);
+    // Legacy global notifications without an owner or chit association are not
+    // shown to authenticated users to prevent leaking across accounts.
+    return false;
+  }
+
   public getNotifications(): NotificationItem[] {
-    return this.get<NotificationItem[]>('notifications', []);
+    const all = this.get<NotificationItem[]>('notifications', []);
+    const ownerId = this.getActiveOwnerId();
+    if (ownerId === null) return all;
+    const visibleSchemeIds = this.getVisibleSchemeIds();
+    return all.filter((notification) =>
+      this.isNotificationVisible(notification, ownerId, visibleSchemeIds)
+    );
   }
 
   public addNotification(notification: {
     title: string;
     message: string;
-    type: 'info' | 'warning' | 'alert';
+    type: NotificationItem['type'];
     link?: string;
+    chit_id?: string;
+    chit_name?: string;
+    member_id?: string;
+    member_name?: string;
   }): NotificationItem {
     const list = this.getNotifications();
     const company = this.getCompanyProfile();
+    let chitId = notification.chit_id;
+    if (!chitId && notification.link) {
+      const match = notification.link.match(/\/chits\/([^/?#]+)/);
+      if (match) {
+        try {
+          chitId = decodeURIComponent(match[1]);
+        } catch {
+          chitId = match[1];
+        }
+      }
+    }
     const item: NotificationItem = {
       id: `notif-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       company_id: company.id,
+      user_id: this.getActiveOwnerId() || undefined,
       title: notification.title,
       message: notification.message,
       type: notification.type,
       link: notification.link,
+      chit_id: chitId,
+      chit_name: notification.chit_name,
+      member_id: notification.member_id,
+      member_name: notification.member_name,
       is_read: false,
       created_at: new Date().toISOString(),
     };
@@ -1484,7 +1638,10 @@ class StorageService {
 
   // ==================== WhatsApp Reminder History ====================
   public getReminderHistory(): ReminderHistoryItem[] {
-    return this.get<ReminderHistoryItem[]>('reminder_history', []);
+    const all = this.get<ReminderHistoryItem[]>('reminder_history', []);
+    if (this.getActiveOwnerId() === null) return all;
+    const visibleSchemeIds = this.getVisibleSchemeIds();
+    return all.filter((item) => !item.schemeId || visibleSchemeIds.has(item.schemeId));
   }
 
   public addReminderHistory(items: ReminderHistoryItem[] | ReminderHistoryItem): void {
@@ -1520,10 +1677,12 @@ class StorageService {
 
   public getShuffleWinners(chitId?: string): ChitShuffleWinner[] {
     const list = this.get<ChitShuffleWinner[]>('shuffle_winners', []);
+    const visibleSchemeIds = this.getVisibleSchemeIds();
+    const visible = list.filter((winner) => visibleSchemeIds.has(winner.chit_id));
     if (chitId) {
-      return list.filter((w) => w.chit_id === chitId);
+      return visible.filter((w) => w.chit_id === chitId);
     }
-    return list;
+    return visible;
   }
 
   public markContactShuffled(

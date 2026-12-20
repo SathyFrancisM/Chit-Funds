@@ -28,6 +28,14 @@ npm-debug.log*
 yarn-debug.log*
 pnpm-debug.log*
 
+# Local runtime / server data
+.data/
+*.local
+
+# Deployment and test coverage artifacts
+.vercel/
+coverage/
+
 # Temporary files
 *.tmp
 *.temp
