@@ -10,8 +10,9 @@ import {
   getDailyMotivationalQuote,
   calculateMemberMonthlyDueSchedule,
   calculateMemberTransactionBalanceSnapshots,
+  getChitOutgoingRecords,
 } from './financial';
-import { ChitScheme, ChitMembership, CompanyMember, FinancialTransaction } from '../types';
+import { ChitScheme, ChitMembership, CompanyMember, FinancialTransaction, ChitShuffleWinner } from '../types';
 
 describe('Financial Utilities and Calculations', () => {
   it('formats currency correctly in Indian numbering system', () => {
@@ -671,6 +672,133 @@ describe('Financial Utilities and Calculations', () => {
       expect(monthlyItems[0].amount_paid).toBe(0);
       expect(monthlyItems[0].status).toBe('Unpaid');
       expect(monthlyItems[0].remaining_balance).toBe(5000);
+    });
+  });
+
+  describe('Amount Outgoing payout history', () => {
+    const makeTx = (overrides: Partial<FinancialTransaction> = {}): FinancialTransaction => ({
+      id: 'pay-1',
+      company_id: 'c1',
+      chit_id: 'chit-1',
+      transaction_type: 'payout',
+      category: 'chit_shuffle',
+      payment_method: 'cash',
+      amount: 10000,
+      receipt_no: 'REC-PAY-1',
+      transaction_date: '2026-02-01',
+      recorded_by: 'Owner',
+      is_reversed: false,
+      created_at: '2026-02-01T10:00:00Z',
+      ...overrides,
+    });
+
+    const winner: ChitShuffleWinner = {
+      id: 'winner-1',
+      chit_id: 'chit-1',
+      membership_id: 'cms-1',
+      member_id: 'mem-1',
+      member_name: 'Lakshmi Devi',
+      member_phone: '9123456789',
+      seat_number: 4,
+      month_number: 2,
+      shuffled_date: '2026-02-01',
+      prize_amount: 10000,
+      notes: 'Second round winner',
+      whatsapp_status: 'pending',
+      created_at: '2026-02-01T10:00:00Z',
+    };
+
+    it('includes only active qualifying payouts for the selected chit and totals visible rows', () => {
+      const transactions: FinancialTransaction[] = [
+        makeTx({
+          reference_id: 'CHIT-SHUFFLE-chit-1-1770000000000-abc123-2-cms-1',
+          receipt_no: 'REC-PAY-1',
+        }),
+        makeTx({
+          id: 'pay-2',
+          category: undefined,
+          member_id: 'mem-2',
+          installment_no: 3,
+          amount: 2500,
+          receipt_no: 'REC-PAY-2',
+          transaction_date: '2026-03-01',
+          created_at: '2026-03-01T10:00:00Z',
+          payer_name: 'Custom Payout',
+        }),
+        // Excluded: never outgoing, reversed, foreign, or duplicate rows.
+        makeTx({ id: 'collection', transaction_type: 'collection', amount: 5000, receipt_no: 'REC-C' }),
+        makeTx({ id: 'expense', transaction_type: 'expense', amount: 1000, receipt_no: 'REC-E' }),
+        makeTx({ id: 'adjustment', transaction_type: 'adjustment', amount: 500, receipt_no: 'REC-A' }),
+        makeTx({ id: 'reversed', is_reversed: true, amount: 9000, receipt_no: 'REC-R' }),
+        makeTx({ id: 'foreign', chit_id: 'chit-2', amount: 7000, receipt_no: 'REC-F' }),
+        makeTx({
+          id: 'duplicate-id',
+          reference_id: 'CHIT-SHUFFLE-chit-1-1770000000000-abc123-2-cms-1',
+          receipt_no: 'REC-PAY-1',
+          amount: 10000,
+        }),
+        makeTx({
+          id: 'duplicate-reference',
+          reference_id: 'CHIT-SHUFFLE-chit-1-1770000000000-abc123-2-cms-1',
+          receipt_no: 'REC-PAY-3',
+          amount: 10000,
+        }),
+      ];
+
+      const records = getChitOutgoingRecords('chit-1', transactions, {
+        shuffleWinners: [winner],
+        memberships: [
+          {
+            id: 'cms-1',
+            chit_id: 'chit-1',
+            member_id: 'mem-1',
+            seat_number: 4,
+            expected_monthly_contribution: 5000,
+            joined_date: '2026-01-01',
+            is_active: true,
+            created_at: '2026-01-01T00:00:00Z',
+          },
+          {
+            id: 'cms-2',
+            chit_id: 'chit-1',
+            member_id: 'mem-2',
+            seat_number: 7,
+            expected_monthly_contribution: 5000,
+            joined_date: '2026-01-01',
+            is_active: true,
+            created_at: '2026-01-01T00:00:00Z',
+          },
+        ],
+        members: [
+          {
+            id: 'mem-2',
+            company_id: 'c1',
+            full_name: 'Ravi Kumar',
+            phone: '9876543210',
+            phone_normalized: '9876543210',
+            kyc_status: 'verified',
+            created_at: '',
+            updated_at: '',
+          },
+        ],
+      });
+
+      expect(records.map((record) => record.transaction.id)).toEqual(['pay-2', 'pay-1']);
+      expect(records[0]).toMatchObject({
+        installment_no: 3,
+        member_name: 'Ravi Kumar',
+        seat_number: 7,
+        is_shuffle_payout: false,
+      });
+      expect(records[1]).toMatchObject({
+        installment_no: 2,
+        winner,
+        member_name: 'Lakshmi Devi',
+        seat_number: 4,
+        is_shuffle_payout: true,
+      });
+      const total = records.reduce((sum, record) => sum + record.transaction.amount, 0);
+      expect(total).toBe(12500);
     });
   });
 });

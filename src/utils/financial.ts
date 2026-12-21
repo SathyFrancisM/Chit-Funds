@@ -9,6 +9,7 @@ import {
   ChitSummaryMetrics,
   MemberMonthlyDueItem,
   PaymentMethod,
+  ChitShuffleWinner,
   isElectronicPaymentMethod,
 } from '../types';
 import { getDailyInspiration } from './dailyInspiration';
@@ -521,6 +522,148 @@ export function calculateChitCashbook(
   });
 
   return records;
+}
+
+export interface ChitOutgoingRecord {
+  transaction: FinancialTransaction;
+  installment_no?: number;
+  winner?: ChitShuffleWinner;
+  member_name: string;
+  seat_number?: number;
+  is_shuffle_payout: boolean;
+}
+
+const parseIfPositiveInteger = (value: string | undefined): number | undefined => {
+  if (!value || !/^\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+};
+
+/**
+ * Derive the Amount Outgoing ledger for one chit from existing payout,
+ * transaction and shuffle-winner records. Only active payout transactions
+ * belonging to the selected chit are included; collections, adjustments,
+ * expenses, reversed rows, foreign-chit rows and duplicate transactions are
+ * excluded. The returned list is the single source for both the displayed
+ * total and its history rows.
+ */
+export function getChitOutgoingRecords(
+  chitId: string,
+  transactions: FinancialTransaction[],
+  options: {
+    shuffleWinners?: ChitShuffleWinner[];
+    memberships?: ChitMembership[];
+    members?: CompanyMember[];
+  } = {}
+): ChitOutgoingRecord[] {
+  const chitWinners = (options.shuffleWinners || []).filter((winner) => winner.chit_id === chitId);
+  const orderedWinners = [
+    ...chitWinners.filter((winner) => !winner.is_reversed),
+    ...chitWinners.filter((winner) => winner.is_reversed),
+  ];
+  const chitMemberships = (options.memberships || []).filter(
+    (membership) => membership.chit_id === chitId
+  );
+  const membersById = new Map(
+    (options.members || []).map((member) => [member.id, member])
+  );
+  const seenIds = new Set<string>();
+  const seenReceipts = new Set<string>();
+  const seenReferences = new Set<string>();
+
+  const records: ChitOutgoingRecord[] = [];
+
+  transactions.forEach((transaction) => {
+    if (transaction.chit_id !== chitId) return;
+    if (transaction.transaction_type !== 'payout') return;
+    if (transaction.is_reversed) return;
+    if (!Number.isFinite(transaction.amount) || transaction.amount <= 0) return;
+    if (seenIds.has(transaction.id)) return;
+
+    const receiptKey = (transaction.receipt_no || '').trim();
+    if (receiptKey && seenReceipts.has(receiptKey)) return;
+
+    const isShufflePayout =
+      transaction.category === 'chit_shuffle' ||
+      Boolean(transaction.reference_id?.startsWith('CHIT-SHUFFLE-')) ||
+      Boolean(transaction.collector_notes?.startsWith('Chit Shuffle'));
+    const referenceKey = isShufflePayout ? (transaction.reference_id || '').trim() : '';
+    if (referenceKey && seenReferences.has(referenceKey)) return;
+
+    seenIds.add(transaction.id);
+    if (receiptKey) seenReceipts.add(receiptKey);
+    if (referenceKey) seenReferences.add(referenceKey);
+
+    const reference = transaction.reference_id || '';
+    const winner =
+      orderedWinners.find((candidate) =>
+        reference.endsWith(`-${candidate.month_number}-${candidate.membership_id}`)
+      ) ||
+      orderedWinners.find(
+        (candidate) =>
+          Boolean(transaction.member_id) &&
+          (candidate.member_id === transaction.member_id ||
+            candidate.membership_id === transaction.member_id) &&
+          (transaction.installment_no == null ||
+            candidate.month_number === transaction.installment_no)
+      ) ||
+      orderedWinners.find(
+        (candidate) =>
+          transaction.installment_no != null &&
+          candidate.month_number === transaction.installment_no &&
+          candidate.shuffled_date === transaction.transaction_date &&
+          (!transaction.member_id ||
+            candidate.member_id === transaction.member_id ||
+            candidate.membership_id === transaction.member_id)
+      );
+
+    const membership =
+      (winner
+        ? chitMemberships.find((candidate) => candidate.id === winner.membership_id)
+        : undefined) ||
+      (transaction.member_id
+        ? chitMemberships.find((candidate) => candidate.member_id === transaction.member_id)
+        : undefined);
+    const resolvedMember = transaction.member_id
+      ? membersById.get(transaction.member_id)
+      : undefined;
+
+    let parsedRound: number | undefined;
+    const referencePrefix = `CHIT-SHUFFLE-${chitId}-`;
+    if (reference.startsWith(referencePrefix)) {
+      const tokens = reference.slice(referencePrefix.length).split('-');
+      if (/^\d{10,}$/.test(tokens[0] || '') && tokens[1] && /^\d+$/.test(tokens[2] || '')) {
+        parsedRound = parseIfPositiveInteger(tokens[2]);
+      }
+    }
+
+    const installmentNo =
+      transaction.installment_no ?? winner?.month_number ?? parsedRound;
+    const fallbackPayerName =
+      transaction.payer_name && transaction.payer_name !== 'Chit Shuffle'
+        ? transaction.payer_name
+        : undefined;
+    const memberName =
+      winner?.member_name ||
+      resolvedMember?.full_name ||
+      fallbackPayerName ||
+      (isShufflePayout ? 'Chit Shuffle Winner' : 'Payout');
+
+    records.push({
+      transaction,
+      installment_no: installmentNo,
+      winner,
+      member_name: memberName,
+      seat_number: winner?.seat_number ?? membership?.seat_number,
+      is_shuffle_payout: isShufflePayout,
+    });
+  });
+
+  return records.sort(
+    (a, b) =>
+      b.transaction.transaction_date.localeCompare(a.transaction.transaction_date) ||
+      (b.transaction.created_at || '').localeCompare(a.transaction.created_at || '')
+  );
 }
 
 /**

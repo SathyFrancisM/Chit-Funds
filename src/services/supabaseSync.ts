@@ -572,9 +572,12 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
 
   let cloudChitId: string | null = null;
   for (const candidateId of idCandidates) {
+    // Use `*` instead of naming owner_user_id so deletion also works against a
+    // deployed schema that predates the optional ownership column. When the
+    // column exists, its value is still enforced; otherwise RLS governs access.
     const { data: scheme, error: schemeLookupError } = await supabase
       .from('chit_schemes')
-      .select('id, owner_user_id')
+      .select('*')
       .eq('id', candidateId)
       .eq('company_id', companyId)
       .maybeSingle();
@@ -582,10 +585,8 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     if (schemeLookupError) {
       throw new Error(`Failed to verify the chit before deletion: ${schemeLookupError.message}`);
     }
-    if (
-      scheme?.id &&
-      (!scheme.owner_user_id || String(scheme.owner_user_id) === userId)
-    ) {
+    const schemeOwnerId = scheme?.owner_user_id ? String(scheme.owner_user_id) : null;
+    if (scheme?.id && (!schemeOwnerId || schemeOwnerId === userId)) {
       cloudChitId = scheme.id;
       break;
     }
@@ -595,7 +596,7 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
   if (!cloudChitId && localScheme?.scheme_code) {
     const { data: schemeByCode, error: codeLookupError } = await supabase
       .from('chit_schemes')
-      .select('id, owner_user_id')
+      .select('*')
       .eq('company_id', companyId)
       .eq('scheme_code', localScheme.scheme_code)
       .maybeSingle();
@@ -603,10 +604,10 @@ export async function deleteChitFromSupabase(localChitId: string): Promise<void>
     if (codeLookupError) {
       throw new Error(`Failed to verify the chit before deletion: ${codeLookupError.message}`);
     }
-    if (
-      schemeByCode?.id &&
-      (!schemeByCode.owner_user_id || String(schemeByCode.owner_user_id) === userId)
-    ) {
+    const ownerId = schemeByCode?.owner_user_id
+      ? String(schemeByCode.owner_user_id)
+      : null;
+    if (schemeByCode?.id && (!ownerId || ownerId === userId)) {
       cloudChitId = schemeByCode.id;
     }
   }

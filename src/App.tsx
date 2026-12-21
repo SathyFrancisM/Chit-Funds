@@ -492,14 +492,9 @@ export function App() {
       await deleteChitCompletely(chitId);
     } catch (error) {
       console.error('Failed to delete chit:', error);
-
-      const message =
-        error instanceof Error
-          ? error.message
-          : 'Failed to delete chit.';
-
-      setDeleteSuccessNotice(message);
-      return;
+      throw error instanceof Error
+        ? error
+        : new Error('Failed to delete chit.');
     }
 
     reloadData();
@@ -735,6 +730,7 @@ export function App() {
                 setCashbookTargetChitId(chitId);
                 setIsAddCashbookEntryOpen(true);
               }}
+              onRefreshData={reloadData}
             />
           ) : currentTab === 'dashboard' ? (
             <DashboardView

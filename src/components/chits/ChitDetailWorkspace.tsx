@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Layers,
   Users,
@@ -21,6 +21,7 @@ import {
   Send,
   ExternalLink,
   Trophy,
+  X,
 } from 'lucide-react';
 import {
   ChitScheme,
@@ -35,6 +36,7 @@ import {
 import {
   calculateChitMetrics,
   calculateChitCashbook,
+  getChitOutgoingRecords,
   formatCurrency,
   generateInstallmentSchedule,
   formatOrdinalDay,
@@ -73,6 +75,7 @@ interface ChitDetailWorkspaceProps {
   onRequestReversal: (tx: FinancialTransaction) => void;
   onEditPayment?: (tx: FinancialTransaction) => void;
   onRecordCashbookEntry: (chitId: string) => void;
+  onRefreshData?: () => void;
 }
 
 const getMemberSegregationPreferenceKey = (chitId: string, installmentNo: number) =>
@@ -107,6 +110,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
   onRequestReversal,
   onEditPayment,
   onRecordCashbookEntry,
+  onRefreshData,
 }) => {
   const { t, getWinnerWhatsAppMessage } = useLanguage();
   const [activeTab, setActiveTab] = useState<
@@ -125,6 +129,8 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const deleteInProgressRef = useRef(false);
+  const [isOutgoingModalOpen, setIsOutgoingModalOpen] = useState(false);
 
   useEffect(() => {
     window.sessionStorage.setItem(`chit-workspace-tab:${chit.id}`, activeTab);
@@ -287,6 +293,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       seat_number: membership.seat_number,
       month_number: roundNumber,
       shuffled_date: shuffleDate,
+      prize_amount: parsedAmount,
       notes: shuffleNotes.trim() || undefined,
       whatsapp_status: existing?.whatsapp_status || 'pending',
       whatsapp_sent_at: existing?.whatsapp_sent_at,
@@ -294,6 +301,8 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
     try {
       storageService.recordChitShuffle({
         chit_id: chit.id,
+        member_id: member.id,
+        installment_no: roundNumber,
         amount: parsedAmount,
         transaction_date: shuffleDate,
         notes: shuffleNotes.trim() || undefined,
@@ -323,6 +332,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
     }
     setShuffleWinners(storageService.getShuffleWinners(chit.id));
     setShuffleModalRow(null);
+    onRefreshData?.();
     window.alert(`Chit Shuffle recorded successfully. ${formatCurrency(parsedAmount)} recorded as outgoing.`);
 
     const directUrl = buildWhatsAppDirectUrl(member.phone, getWinnerWhatsAppMessage());
@@ -373,12 +383,15 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
       seat_number: membership.seat_number,
       month_number: roundNumber,
       shuffled_date: shuffleDate,
+      prize_amount: parsedAmount,
       notes: shuffleNotes.trim() || undefined,
       whatsapp_status: 'opened',
     });
     try {
       storageService.recordChitShuffle({
         chit_id: chit.id,
+        member_id: member.id,
+        installment_no: roundNumber,
         amount: parsedAmount,
         transaction_date: shuffleDate,
         notes: shuffleNotes.trim() || undefined,
@@ -410,6 +423,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
 
     setShuffleWinners(storageService.getShuffleWinners(chit.id));
     setShuffleModalRow(null);
+    onRefreshData?.();
     window.alert(`Chit Shuffle recorded successfully. ${formatCurrency(parsedAmount)} recorded as outgoing.`);
 
     setShuffleSuccessToast({
@@ -456,6 +470,25 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
   const metrics = useMemo(() => {
     return calculateChitMetrics(chit, chitMemberships, chitTransactions);
   }, [chit, chitMemberships, chitTransactions]);
+
+  // Amount Outgoing comes from this chit's active payout transactions only.
+  const outgoingRecords = useMemo(
+    () =>
+      getChitOutgoingRecords(chit.id, chitTransactions, {
+        shuffleWinners,
+        memberships: chitMemberships,
+        members: allMembers,
+      }),
+    [chit.id, chitTransactions, shuffleWinners, chitMemberships, allMembers]
+  );
+  const outgoingTotal = useMemo(
+    () =>
+      outgoingRecords.reduce(
+        (sum, record) => sum + record.transaction.amount,
+        0
+      ),
+    [outgoingRecords]
+  );
 
   // Isolated Cashbook
   const cashbookRecords = useMemo(() => {
@@ -737,6 +770,8 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
                   type="button"
                   disabled={isDeleting}
                   onClick={async () => {
+                    if (deleteInProgressRef.current) return;
+                    deleteInProgressRef.current = true;
                     setIsDeleting(true);
                     setDeleteError('');
                     try {
@@ -749,6 +784,7 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
                           : 'Failed to delete the chit. Please try again.'
                       );
                     } finally {
+                      deleteInProgressRef.current = false;
                       setIsDeleting(false);
                     }
                   }}
@@ -756,6 +792,164 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
                 >
                   {isDeleting ? 'Deleting...' : 'Delete Chit'}
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {isOutgoingModalOpen && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-neutral-900/60 backdrop-blur-xs">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="amount-outgoing-title"
+              className="flex max-h-[88vh] w-full max-w-5xl flex-col rounded-xl border border-neutral-200 bg-white shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-4 border-b border-neutral-200 p-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-100 text-red-700">
+                    <IndianRupee className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 id="amount-outgoing-title" className="text-lg font-bold text-[#111111]">
+                      Amount Outgoing
+                    </h2>
+                    <p className="mt-1 text-xs text-neutral-500">
+                      {chit.name} · {chit.scheme_code} · Payout history from this chit only
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsOutgoingModalOpen(false)}
+                  className="rounded-lg p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900"
+                  aria-label="Close amount outgoing history"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-4 overflow-y-auto p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-100 bg-red-50/60 px-4 py-3">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-red-700">
+                      Total Outgoing
+                    </p>
+                    <p className="text-2xl font-bold text-red-700">{formatCurrency(outgoingTotal)}</p>
+                  </div>
+                  <p className="text-xs font-medium text-neutral-600">
+                    {outgoingRecords.length} payout record{outgoingRecords.length === 1 ? '' : 's'}
+                  </p>
+                </div>
+
+                {outgoingRecords.length === 0 ? (
+                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-6 text-center text-xs text-neutral-500">
+                    No outgoing payouts recorded for this chit yet.
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border border-neutral-200">
+                    <table className="w-full min-w-[900px] text-left text-xs">
+                      <thead className="border-b border-neutral-200 bg-neutral-50 text-[10px] font-semibold uppercase tracking-wider text-neutral-600">
+                        <tr>
+                          <th className="px-3 py-2.5">Installment</th>
+                          <th className="px-3 py-2.5">Winner / Member</th>
+                          <th className="px-3 py-2.5">Shuffle / Winner Info</th>
+                          <th className="px-3 py-2.5">Payout Date</th>
+                          <th className="px-3 py-2.5">Receipt / Transaction</th>
+                          <th className="px-3 py-2.5 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-neutral-100 text-neutral-800">
+                        {outgoingRecords.map((record) => {
+                          const {
+                            transaction,
+                            winner,
+                            installment_no,
+                            member_name,
+                            seat_number,
+                            is_shuffle_payout,
+                          } = record;
+                          return (
+                            <tr key={transaction.id} className="align-top hover:bg-neutral-50/80">
+                              <td className="whitespace-nowrap px-3 py-3 font-bold text-[#111111]">
+                                {installment_no ? `Month #${installment_no}` : '—'}
+                              </td>
+                              <td className="px-3 py-3">
+                                <span className="block font-semibold text-[#111111]">{member_name}</span>
+                                {seat_number ? (
+                                  <span className="font-mono text-[10px] text-neutral-500">
+                                    Seat #{seat_number}
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="px-3 py-3 text-neutral-600">
+                                <span
+                                  className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                    is_shuffle_payout
+                                      ? 'border-amber-200 bg-amber-100 text-amber-800'
+                                      : 'border-neutral-200 bg-neutral-100 text-neutral-700'
+                                  }`}
+                                >
+                                  {is_shuffle_payout ? 'Chit Shuffle' : 'Payout'}
+                                </span>
+                                {winner ? (
+                                  <span className="mt-1 block text-[10px] text-neutral-500">
+                                    Winner Round #{winner.month_number}
+                                    {winner.notes ? ` · ${winner.notes}` : ''}
+                                  </span>
+                                ) : transaction.collector_notes ? (
+                                  <span className="mt-1 block text-[10px] text-neutral-500">
+                                    {transaction.collector_notes}
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-neutral-600">
+                                {formatDisplayDate(transaction.transaction_date)}
+                              </td>
+                              <td className="px-3 py-3 text-[10px] text-neutral-600">
+                                <span className="block font-mono text-neutral-700">
+                                  Receipt: {transaction.receipt_no}
+                                </span>
+                                {transaction.reference_id && (
+                                  <span className="mt-0.5 block break-all font-mono text-neutral-500">
+                                    Ref: {transaction.reference_id}
+                                  </span>
+                                )}
+                                <span className="mt-0.5 block">
+                                  {formatPaymentMethod(transaction.payment_method)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsOutgoingModalOpen(false);
+                                    onViewReceipt(transaction);
+                                  }}
+                                  className="mt-1 inline-flex items-center gap-1 text-[10px] font-bold text-blue-700 hover:underline"
+                                >
+                                  <Receipt className="h-3 w-3" />
+                                  View Receipt
+                                </button>
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-3 text-right font-bold text-red-700">
+                                {formatCurrency(transaction.amount)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot className="border-t border-neutral-200 bg-neutral-50">
+                        <tr>
+                          <td colSpan={5} className="px-3 py-3 text-right text-xs font-bold text-[#111111]">
+                            Total Outgoing
+                          </td>
+                          <td className="whitespace-nowrap px-3 py-3 text-right text-sm font-bold text-red-700">
+                            {formatCurrency(outgoingTotal)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -833,17 +1027,25 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
               </span>
             </div>
 
-            <div className="bg-white border border-neutral-200 rounded-xl p-5 shadow-xs">
-              <span className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wider block">
-                Chit Shuffle Outgoing
+            <button
+              type="button"
+              onClick={() => setIsOutgoingModalOpen(true)}
+              className="bg-white border border-neutral-200 rounded-xl p-5 shadow-xs text-left transition-colors hover:border-red-300 hover:bg-red-50/30 cursor-pointer focus:outline-none focus:ring-2 focus:ring-red-500/30"
+              title="View outgoing payout history"
+            >
+              <span className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wider block">
+                  Amount Outgoing
+                </span>
+                <Receipt className="w-3.5 h-3.5 text-red-500" />
               </span>
               <span className="text-2xl font-bold text-red-700 mt-1 block">
-                {formatCurrency(metrics.payouts_disbursed)}
+                {formatCurrency(outgoingTotal)}
               </span>
               <span className="text-[11px] text-neutral-500 mt-1 block">
-                Calculated from this chit&apos;s shuffle payouts
+                {outgoingRecords.length} payout{outgoingRecords.length === 1 ? '' : 's'} · Click to view history
               </span>
-            </div>
+            </button>
 
             <div className="bg-white border border-neutral-200 rounded-xl p-5 shadow-xs">
               <span className="text-[11px] font-semibold text-neutral-500 uppercase tracking-wider block">

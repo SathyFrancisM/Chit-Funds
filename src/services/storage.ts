@@ -1267,6 +1267,8 @@ class StorageService {
 
   public recordChitShuffle(params: {
     chit_id: string;
+    member_id?: string;
+    installment_no?: number;
     amount: number;
     transaction_date: string;
     notes?: string;
@@ -1279,6 +1281,9 @@ class StorageService {
 
     const chit = this.getSchemeById(params.chit_id);
     if (!chit) throw new Error('Target chit scheme not found');
+    if (params.member_id && !this.getMemberById(params.member_id)) {
+      throw new Error('Selected member does not exist.');
+    }
 
     const company = this.getCompanyProfile();
     const user = this.getCurrentUser();
@@ -1299,11 +1304,13 @@ class StorageService {
       id: transactionId,
       company_id: company.id,
       chit_id: params.chit_id,
+      member_id: params.member_id,
       transaction_type: 'payout',
       category: 'chit_shuffle',
       payment_method: 'cash',
       amount,
       receipt_no: transactionId,
+      installment_no: params.installment_no,
       reference_id: referenceId,
       payer_name: 'Chit Shuffle',
       collector_notes: params.notes ? `Chit Shuffle - ${params.notes}` : 'Chit Shuffle',

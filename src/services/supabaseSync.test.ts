@@ -26,6 +26,7 @@ const mockDb = {
   user: { id: SHAKTHI_ID },
   authGetUserCalls: 0,
   failNextTransactionInsertConflict: false,
+  simulateLegacyChitSchema: false,
   company: {
     id: '83177ffa-3a10-4337-9e52-420e0b3dac39',
     name: 'SRI KARPAGAM SMALL SAVINGS',
@@ -123,6 +124,7 @@ vi.mock('../lib/supabase', () => {
     let pendingInsert: MockRow[] | null = null;
     let pendingUpdate: MockRow | null = null;
     let pendingDelete = false;
+    let selectedColumns = '*';
 
     const executeSelect = (): MockRow[] => {
       const source = tableFor(table) || [];
@@ -207,7 +209,10 @@ vi.mock('../lib/supabase', () => {
     };
 
     const builder: Record<string, unknown> = {
-      select: () => builder,
+      select: (columns?: string) => {
+        selectedColumns = columns || '*';
+        return builder;
+      },
       eq: (col: string, val: unknown) => {
         if (col === 'chit_schemes.company_id') {
           filters.push((row) => {
@@ -277,6 +282,20 @@ vi.mock('../lib/supabase', () => {
         return { data: rows[0], error: null };
       },
       maybeSingle: async () => {
+        if (
+          table === 'chit_schemes' &&
+          mockDb.simulateLegacyChitSchema &&
+          selectedColumns !== '*' &&
+          selectedColumns.split(',').map((column) => column.trim()).includes('owner_user_id')
+        ) {
+          return {
+            data: null,
+            error: {
+              code: '42703',
+              message: 'column chit_schemes.owner_user_id does not exist',
+            },
+          };
+        }
         if (pendingInsert) {
           const result = applyInsert(pendingInsert);
           if (result.error) return { data: null, error: result.error };
@@ -344,6 +363,7 @@ const resetMockSupabase = () => {
   mockDb.user = { id: SHAKTHI_ID };
   mockDb.authGetUserCalls = 0;
   mockDb.failNextTransactionInsertConflict = false;
+  mockDb.simulateLegacyChitSchema = false;
   uuidSeq = 1;
 };
 
@@ -603,6 +623,29 @@ describe('Supabase Sync & ID Mapping', () => {
     expect(storageService.getSchemes()).toHaveLength(0);
     expect(mockDb.chit_schemes).toHaveLength(0);
     expect(tx.id).toBeTruthy();
+  });
+
+  it('deletes a cloud chit when deployed chit_schemes lacks the optional owner_user_id column', async () => {
+    await syncCompanyFromSupabase();
+    const cloudId = nextUuid();
+    mockDb.chit_schemes.push({
+      id: cloudId,
+      company_id: mockDb.company.id,
+      ...baseSchemeData,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    await pullSchemesAndMerge(mockDb.company.id);
+    expect(storageService.getSchemeById(cloudId)).toBeDefined();
+
+    mockDb.simulateLegacyChitSchema = true;
+    await deleteChitCompletely(cloudId);
+
+    expect(mockDb.chit_schemes).toHaveLength(0);
+    expect(storageService.getSchemes()).toHaveLength(0);
+    await storageService.initializeLocalDatabase();
+    expect(storageService.getSchemes()).toHaveLength(0);
   });
 
   it('deletes a legacy UUID chit whose local mapping was lost', async () => {
