@@ -1859,9 +1859,9 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
                 <span>Physical Cash on Hand</span>
               </div>
               <span className="text-xl font-bold text-[#111111] mt-1 block">
-                {formatCurrency(metrics.cash_collected)}
+                {formatCurrency(metrics.net_scheme_cash_in_hand)}
               </span>
-              <span className="text-[10px] text-neutral-500">Vault / cash drawer balance</span>
+              <span className="text-[10px] text-neutral-500">Available after payouts &amp; expenses</span>
             </div>
 
             <div className="bg-white border border-neutral-200 rounded-xl p-4">
@@ -1870,9 +1870,9 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
                 <span>UPI / Bank Ledger Balance</span>
               </div>
               <span className="text-xl font-bold text-[#111111] mt-1 block">
-                {formatCurrency(metrics.upi_collected)}
+                {formatCurrency(metrics.net_scheme_upi_balance)}
               </span>
-              <span className="text-[10px] text-neutral-500">Bank accounts pooled for this chit</span>
+              <span className="text-[10px] text-neutral-500">Available after bank payouts &amp; expenses</span>
             </div>
 
             <div className="bg-white border border-neutral-200 rounded-xl p-4">
@@ -1881,9 +1881,9 @@ export const ChitDetailWorkspace: React.FC<ChitDetailWorkspaceProps> = ({
                 <span>Net Scheme Balance</span>
               </div>
               <span className="text-xl font-bold text-[#111111] mt-1 block">
-                {formatCurrency(metrics.cash_collected + metrics.upi_collected)}
+                {formatCurrency(metrics.net_scheme_cash_in_hand + metrics.net_scheme_upi_balance)}
               </span>
-              <span className="text-[10px] text-neutral-500">Consolidated scheme liquidity</span>
+              <span className="text-[10px] text-neutral-500">Consolidated available liquidity</span>
             </div>
           </div>
 

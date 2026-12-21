@@ -617,25 +617,32 @@ export function getChitOutgoingRecords(
             candidate.membership_id === transaction.member_id)
       );
 
-    const membership =
-      (winner
-        ? chitMemberships.find((candidate) => candidate.id === winner.membership_id)
-        : undefined) ||
-      (transaction.member_id
-        ? chitMemberships.find((candidate) => candidate.member_id === transaction.member_id)
-        : undefined);
-    const resolvedMember = transaction.member_id
-      ? membersById.get(transaction.member_id)
-      : undefined;
-
     let parsedRound: number | undefined;
+    let parsedMembershipId: string | undefined;
     const referencePrefix = `CHIT-SHUFFLE-${chitId}-`;
     if (reference.startsWith(referencePrefix)) {
       const tokens = reference.slice(referencePrefix.length).split('-');
       if (/^\d{10,}$/.test(tokens[0] || '') && tokens[1] && /^\d+$/.test(tokens[2] || '')) {
         parsedRound = parseIfPositiveInteger(tokens[2]);
+        parsedMembershipId = tokens.slice(3).join('-') || undefined;
       }
     }
+
+    const referenceMembership = parsedMembershipId
+      ? chitMemberships.find((candidate) => candidate.id === parsedMembershipId)
+      : undefined;
+    const membership =
+      (winner
+        ? chitMemberships.find((candidate) => candidate.id === winner.membership_id)
+        : undefined) ||
+      referenceMembership ||
+      (transaction.member_id
+        ? chitMemberships.find((candidate) => candidate.member_id === transaction.member_id)
+        : undefined);
+    const resolvedMemberId = transaction.member_id || membership?.member_id;
+    const resolvedMember = resolvedMemberId
+      ? membersById.get(resolvedMemberId)
+      : undefined;
 
     const installmentNo =
       transaction.installment_no ?? winner?.month_number ?? parsedRound;
@@ -700,6 +707,14 @@ export function calculateChitMetrics(
   const totalCollectedGross = cashCollected + upiCollected;
   const totalOutstanding = Math.max(0, totalExpectedPool - totalCollectedGross);
 
+  // Reuse the isolated cashbook calculation so payouts and expenses reduce
+  // the available cash/UPI balances instead of re-deriving a parallel ledger.
+  const chitCashbook = calculateChitCashbook(
+    transactions.filter((tx) => tx.chit_id === chit.id),
+    new Map()
+  );
+  const latestCashbookRecord = chitCashbook[chitCashbook.length - 1];
+
   // Month calculation
   const start = new Date(chit.start_date);
   const now = new Date();
@@ -718,8 +733,8 @@ export function calculateChitMetrics(
     total_members: memberships.length,
     active_seats_filled: totalSeatsFilled,
     payouts_disbursed: payoutsDisbursed,
-    net_scheme_cash_in_hand: cashCollected - (payoutsDisbursed > 0 ? 0 : 0), // Cash segregation
-    net_scheme_upi_balance: upiCollected,
+    net_scheme_cash_in_hand: latestCashbookRecord?.cash_balance ?? 0,
+    net_scheme_upi_balance: latestCashbookRecord?.upi_balance ?? 0,
   };
 }
 

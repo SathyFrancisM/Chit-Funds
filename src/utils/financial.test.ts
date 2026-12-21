@@ -10,6 +10,7 @@ import {
   getDailyMotivationalQuote,
   calculateMemberMonthlyDueSchedule,
   calculateMemberTransactionBalanceSnapshots,
+  calculateChitMetrics,
   getChitOutgoingRecords,
 } from './financial';
 import { ChitScheme, ChitMembership, CompanyMember, FinancialTransaction, ChitShuffleWinner } from '../types';
@@ -799,6 +800,164 @@ describe('Financial Utilities and Calculations', () => {
       });
       const total = records.reduce((sum, record) => sum + record.transaction.amount, 0);
       expect(total).toBe(12500);
+    });
+
+    it('keeps each monthly shuffle separate and reduces available cash through the existing cashbook', () => {
+      const chit: ChitScheme = {
+        id: 'chit-monthly',
+        company_id: 'c1',
+        name: 'Monthly Outgoing Chit',
+        scheme_code: 'OUT-01',
+        start_date: '2026-01-01',
+        duration_months: 6,
+        installment_frequency: 'monthly',
+        monthly_installment_amount: 5000,
+        total_pot_amount: 100000,
+        total_seats: 20,
+        due_day: 5,
+        planned_maturity_date: '2026-06-05',
+        currency: 'INR',
+        status: 'active',
+        created_at: '',
+        updated_at: '',
+      };
+
+      const transactions: FinancialTransaction[] = [
+        makeTx({
+          id: 'collection-cash',
+          chit_id: chit.id,
+          transaction_type: 'collection',
+          category: undefined,
+          amount: 100000,
+          receipt_no: 'REC-COLLECTION',
+          transaction_date: '2026-01-05',
+          created_at: '2026-01-05T10:00:00Z',
+        }),
+        makeTx({
+          id: 'shuffle-month-1',
+          chit_id: chit.id,
+          installment_no: 1,
+          amount: 80000,
+          receipt_no: 'REC-SHUFFLE-1',
+          reference_id: 'CHIT-SHUFFLE-chit-monthly-1770000000000-aaa111-1-cms-1',
+          transaction_date: '2026-02-01',
+          created_at: '2026-02-01T10:00:00Z',
+        }),
+        makeTx({
+          id: 'shuffle-month-2',
+          chit_id: chit.id,
+          installment_no: 2,
+          amount: 82000,
+          receipt_no: 'REC-SHUFFLE-2',
+          reference_id: 'CHIT-SHUFFLE-chit-monthly-1770000001000-bbb222-2-cms-2',
+          transaction_date: '2026-03-01',
+          created_at: '2026-03-01T10:00:00Z',
+        }),
+      ];
+
+      const records = getChitOutgoingRecords(chit.id, transactions);
+      expect(records.map((record) => record.transaction.id)).toEqual([
+        'shuffle-month-2',
+        'shuffle-month-1',
+      ]);
+      expect(records.map((record) => record.installment_no)).toEqual([2, 1]);
+      expect(records.reduce((sum, record) => sum + record.transaction.amount, 0)).toBe(162000);
+
+      const cashbook = calculateChitCashbook(transactions, new Map());
+      const latestCashbook = cashbook[cashbook.length - 1];
+      expect(latestCashbook.money_out).toBe(82000);
+      expect(latestCashbook.cash_balance).toBe(-62000);
+
+      const metrics = calculateChitMetrics(chit, [], transactions);
+      expect(metrics.total_collected_gross).toBe(100000);
+      expect(metrics.cash_collected).toBe(100000);
+      expect(metrics.payouts_disbursed).toBe(162000);
+      expect(metrics.net_scheme_cash_in_hand).toBe(-62000);
+      expect(metrics.net_scheme_upi_balance).toBe(0);
+    });
+
+    it('isolates outgoing entries between different chits', () => {
+      const transactions: FinancialTransaction[] = [
+        makeTx({
+          id: 'chit-a-collection',
+          chit_id: 'chit-a',
+          transaction_type: 'collection',
+          category: undefined,
+          amount: 50000,
+          receipt_no: 'REC-A-C',
+        }),
+        makeTx({
+          id: 'chit-a-payout',
+          chit_id: 'chit-a',
+          amount: 12000,
+          receipt_no: 'REC-A-P',
+          reference_id: 'CHIT-SHUFFLE-chit-a-1770000000000-aaa111-1-cms-a1',
+        }),
+        makeTx({
+          id: 'chit-b-collection',
+          chit_id: 'chit-b',
+          transaction_type: 'collection',
+          category: undefined,
+          amount: 30000,
+          receipt_no: 'REC-B-C',
+        }),
+        makeTx({
+          id: 'chit-b-payout',
+          chit_id: 'chit-b',
+          amount: 7000,
+          receipt_no: 'REC-B-P',
+          reference_id: 'CHIT-SHUFFLE-chit-b-1770000000000-bbb222-1-cms-b1',
+        }),
+      ];
+
+      const chitARecords = getChitOutgoingRecords('chit-a', transactions);
+      const chitBRecords = getChitOutgoingRecords('chit-b', transactions);
+
+      expect(chitARecords.map((record) => record.transaction.id)).toEqual(['chit-a-payout']);
+      expect(chitARecords.reduce((sum, record) => sum + record.transaction.amount, 0)).toBe(12000);
+      expect(chitBRecords.map((record) => record.transaction.id)).toEqual(['chit-b-payout']);
+      expect(chitBRecords.reduce((sum, record) => sum + record.transaction.amount, 0)).toBe(7000);
+    });
+
+    it('resolves legacy shuffle payout metadata from its reference after winner cache is cleared', () => {
+      const membership: ChitMembership = {
+        id: 'cms-legacy',
+        chit_id: 'chit-1',
+        member_id: 'mem-legacy',
+        seat_number: 6,
+        expected_monthly_contribution: 5000,
+        joined_date: '2026-01-01',
+        is_active: true,
+        created_at: '2026-01-01T00:00:00Z',
+      };
+      const member: CompanyMember = {
+        id: 'mem-legacy',
+        company_id: 'c1',
+        full_name: 'Meena Kumari',
+        phone: '9000000006',
+        phone_normalized: '9000000006',
+        kyc_status: 'verified',
+        created_at: '',
+        updated_at: '',
+      };
+      const legacyPayout = makeTx({
+        id: 'legacy-payout',
+        reference_id: 'CHIT-SHUFFLE-chit-1-1770000000000-abc123-4-cms-legacy',
+        receipt_no: 'REC-LEGACY',
+      });
+
+      const records = getChitOutgoingRecords('chit-1', [legacyPayout], {
+        memberships: [membership],
+        members: [member],
+      });
+
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
+        installment_no: 4,
+        member_name: 'Meena Kumari',
+        seat_number: 6,
+        is_shuffle_payout: true,
+      });
     });
   });
 });

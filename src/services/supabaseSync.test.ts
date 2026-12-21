@@ -15,6 +15,7 @@ import {
   syncNotifications,
 } from './supabaseSync';
 import { syncManager } from './syncManager';
+import { calculateChitMetrics, getChitOutgoingRecords } from '../utils/financial';
 
 type MockRow = Record<string, unknown>;
 
@@ -511,6 +512,210 @@ describe('Supabase Sync & ID Mapping', () => {
     expect(mockDb.financial_transactions).toHaveLength(1);
     expect(mockDb.financial_transactions[0].is_reversed).toBe(true);
     expect(mockDb.financial_transactions[0].reversal_reason).toBe('Wrong entry');
+  });
+
+  it('syncs monthly shuffle outgoing entries per chit and restores them after refresh or relogin', async () => {
+    await syncCompanyFromSupabase();
+    const companyId = mockDb.company.id;
+
+    const lakshmi = storageService.addMember({
+      full_name: 'Lakshmi Devi',
+      phone: '9123456789',
+      kyc_status: 'verified',
+    });
+    const ravi = storageService.addMember({
+      full_name: 'Ravi Kumar',
+      phone: '9876543210',
+      kyc_status: 'verified',
+    });
+    await pushMembersToSupabase(companyId);
+
+    const makePendingMember = (
+      member: typeof lakshmi,
+      seatNumber: number
+    ) => ({
+      tempId: `tmp-${member.id}`,
+      memberId: member.id,
+      fullName: member.full_name,
+      phone: member.phone,
+      phoneNormalized: member.phone_normalized,
+      seatNumber,
+      expectedMonthlyContribution: 5000,
+      source: 'existing_directory' as const,
+      isExistingMember: true,
+    });
+
+    const chitA = storageService.createChitWithMembers(
+      { ...baseSchemeData, name: 'Gold Chit A', scheme_code: 'OUT-A' },
+      [makePendingMember(lakshmi, 1), makePendingMember(ravi, 2)]
+    );
+    const chitB = storageService.createChitWithMembers(
+      { ...baseSchemeData, name: 'Silver Chit B', scheme_code: 'OUT-B' },
+      [makePendingMember(ravi, 1)]
+    );
+    await pushSchemesToSupabase(companyId);
+    await pushMembershipsToSupabase();
+
+    const membershipA1 = storageService
+      .getMemberships(chitA.id)
+      .find((membership) => membership.member_id === lakshmi.id)!;
+    const membershipA2 = storageService
+      .getMemberships(chitA.id)
+      .find((membership) => membership.member_id === ravi.id)!;
+    const membershipB1 = storageService.getMemberships(chitB.id)[0];
+
+    // Existing collections remain incoming and fund each chit's isolated cash pool.
+    storageService.recordPayment({
+      chit_id: chitA.id,
+      member_id: lakshmi.id,
+      amount: 200000,
+      payment_method: 'cash',
+      installment_no: 1,
+      transaction_date: '2026-01-05',
+    });
+    storageService.recordPayment({
+      chit_id: chitB.id,
+      member_id: ravi.id,
+      amount: 30000,
+      payment_method: 'cash',
+      installment_no: 1,
+      transaction_date: '2026-01-05',
+    });
+
+    // Month 1 and Month 2 shuffles for Chit A, plus a separate Chit B shuffle.
+    storageService.markContactShuffled({
+      chit_id: chitA.id,
+      membership_id: membershipA1.id,
+      member_id: lakshmi.id,
+      member_name: lakshmi.full_name,
+      member_phone: lakshmi.phone,
+      seat_number: membershipA1.seat_number,
+      month_number: 1,
+      shuffled_date: '2026-02-01',
+      prize_amount: 80000,
+      notes: 'Month 1 winner',
+      whatsapp_status: 'pending',
+    });
+    storageService.recordChitShuffle({
+      chit_id: chitA.id,
+      member_id: lakshmi.id,
+      installment_no: 1,
+      amount: 80000,
+      transaction_date: '2026-02-01',
+      notes: 'Month 1 winner',
+      reference_id: `CHIT-SHUFFLE-${chitA.id}-${Date.now()}-aaa111-1-${membershipA1.id}`,
+    });
+    storageService.recordChitShuffle({
+      chit_id: chitA.id,
+      member_id: ravi.id,
+      installment_no: 2,
+      amount: 82000,
+      transaction_date: '2026-03-01',
+      notes: 'Month 2 winner',
+      reference_id: `CHIT-SHUFFLE-${chitA.id}-${Date.now()}-bbb222-2-${membershipA2.id}`,
+    });
+    storageService.recordChitShuffle({
+      chit_id: chitB.id,
+      member_id: ravi.id,
+      installment_no: 1,
+      amount: 10000,
+      transaction_date: '2026-02-01',
+      notes: 'Chit B winner',
+      reference_id: `CHIT-SHUFFLE-${chitB.id}-${Date.now()}-ccc333-1-${membershipB1.id}`,
+    });
+
+    await pushTransactionsToSupabase(companyId);
+
+    const cloudPayouts = mockDb.financial_transactions.filter(
+      (row) => row.transaction_type === 'payout'
+    );
+    expect(cloudPayouts).toHaveLength(3);
+    expect(cloudPayouts.map((row) => Number(row.amount)).sort((a, b) => a - b)).toEqual([
+      10000, 80000, 82000,
+    ]);
+    for (const payout of cloudPayouts) {
+      expect(payout.member_id).toBeTruthy();
+      expect(payout.installment_no).toBeGreaterThan(0);
+      expect(String(payout.reference_id)).toContain('CHIT-SHUFFLE-');
+    }
+
+    const metricsBeforeReloadA = calculateChitMetrics(
+      chitA,
+      storageService.getMemberships(chitA.id),
+      storageService.getTransactions()
+    );
+    expect(metricsBeforeReloadA.total_collected_gross).toBe(200000);
+    expect(metricsBeforeReloadA.payouts_disbursed).toBe(162000);
+    expect(metricsBeforeReloadA.net_scheme_cash_in_hand).toBe(38000);
+
+    // Refresh / logout: persisted cache reloads without user-scoped chit data.
+    await storageService.flush();
+    await storageService.initializeLocalDatabase();
+    expect(
+      getChitOutgoingRecords(chitA.id, storageService.getTransactions(), {
+        shuffleWinners: storageService.getShuffleWinners(),
+        memberships: storageService.getMemberships(),
+        members: storageService.getMembers(),
+      }).reduce((sum, record) => sum + record.transaction.amount, 0)
+    ).toBe(162000);
+
+    await storageService.clearUserSessionCache();
+    await storageService.initializeLocalDatabase();
+    expect(storageService.getTransactions()).toHaveLength(0);
+    expect(storageService.getShuffleWinners()).toHaveLength(0);
+
+    // Relogin with the same account pulls schemes, memberships, members and transactions.
+    await syncCompanyFromSupabase();
+    await pullMembersAndMerge(companyId);
+    await pullSchemesAndMerge(companyId);
+    await pullMembershipsAndMerge(companyId);
+    await pullTransactionsAndMerge(companyId);
+
+    const restoredChitA = storageService.getSchemes().find((scheme) => scheme.scheme_code === 'OUT-A')!;
+    const restoredChitB = storageService.getSchemes().find((scheme) => scheme.scheme_code === 'OUT-B')!;
+    const allRestoredTransactions = storageService.getTransactions();
+    const restoredTransactionsA = allRestoredTransactions.filter(
+      (transaction) => transaction.chit_id === restoredChitA.id
+    );
+    const restoredTransactionsB = allRestoredTransactions.filter(
+      (transaction) => transaction.chit_id === restoredChitB.id
+    );
+
+    const outgoingA = getChitOutgoingRecords(restoredChitA.id, restoredTransactionsA, {
+      memberships: storageService.getMemberships(),
+      members: storageService.getMembers(),
+    });
+    const outgoingB = getChitOutgoingRecords(restoredChitB.id, restoredTransactionsB, {
+      memberships: storageService.getMemberships(),
+      members: storageService.getMembers(),
+    });
+
+    expect(outgoingA.map((record) => record.installment_no)).toEqual([2, 1]);
+    expect(outgoingA.map((record) => record.transaction.amount)).toEqual([82000, 80000]);
+    expect(outgoingA.map((record) => record.member_name)).toEqual(['Ravi Kumar', 'Lakshmi Devi']);
+    expect(outgoingA.reduce((sum, record) => sum + record.transaction.amount, 0)).toBe(162000);
+    expect(outgoingB.map((record) => record.installment_no)).toEqual([1]);
+    expect(outgoingB.map((record) => record.transaction.amount)).toEqual([10000]);
+    expect(outgoingB.map((record) => record.member_name)).toEqual(['Ravi Kumar']);
+    expect(outgoingB.reduce((sum, record) => sum + record.transaction.amount, 0)).toBe(10000);
+    expect(restoredTransactionsA.filter((tx) => tx.transaction_type === 'collection')).toHaveLength(1);
+    expect(restoredTransactionsB.filter((tx) => tx.transaction_type === 'collection')).toHaveLength(1);
+
+    const metricsAfterReloadA = calculateChitMetrics(
+      restoredChitA,
+      storageService.getMemberships(restoredChitA.id),
+      restoredTransactionsA
+    );
+    const metricsAfterReloadB = calculateChitMetrics(
+      restoredChitB,
+      storageService.getMemberships(restoredChitB.id),
+      restoredTransactionsB
+    );
+    expect(metricsAfterReloadA.total_collected_gross).toBe(200000);
+    expect(metricsAfterReloadA.net_scheme_cash_in_hand).toBe(38000);
+    expect(metricsAfterReloadB.total_collected_gross).toBe(30000);
+    expect(metricsAfterReloadB.payouts_disbursed).toBe(10000);
+    expect(metricsAfterReloadB.net_scheme_cash_in_hand).toBe(20000);
   });
 
   it('recovers from a 409 receipt conflict and multiple-allocation 406 cardinality', async () => {
