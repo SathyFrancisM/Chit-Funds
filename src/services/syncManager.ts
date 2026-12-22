@@ -27,6 +27,7 @@ class SyncManager {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private retryAttempts = 0;
   private onDataChangedCallback: (() => void) | null = null;
+  private statusListeners = new Set<(snapshot: SyncStatusSnapshot) => void>();
 
   public initialize(onDataChanged?: () => void): void {
     if (onDataChanged) {
@@ -43,9 +44,11 @@ class SyncManager {
 
     window.addEventListener('offline', () => {
       this.state = 'offline';
+      this.notifyStatusChanged();
     });
 
     window.addEventListener('chitflow:local-mutation', () => {
+      this.notifyStatusChanged();
       this.scheduleDebouncedPush();
     });
   }
@@ -59,6 +62,18 @@ class SyncManager {
       lastError: this.lastError,
       isOnline,
     };
+  }
+
+  public subscribe(listener: (snapshot: SyncStatusSnapshot) => void): () => void {
+    this.statusListeners.add(listener);
+    return () => {
+      this.statusListeners.delete(listener);
+    };
+  }
+
+  private notifyStatusChanged(): void {
+    const snapshot = this.getSyncStatus();
+    this.statusListeners.forEach((listener) => listener(snapshot));
   }
 
   public async pull(): Promise<SyncStatusSnapshot> {
@@ -141,14 +156,17 @@ class SyncManager {
     if (!isOnline) {
       this.state = 'offline';
       this.lastError = 'Device is offline. Changes are saved locally in SQLite.';
+      this.notifyStatusChanged();
       return Promise.resolve(this.getSyncStatus());
     }
 
     this.state = 'syncing';
     this.lastError = null;
     this.activeOperation = operation;
+    this.notifyStatusChanged();
 
     const run = (async () => {
+      let pulledData = false;
       try {
         const {
           data: { session },
@@ -156,15 +174,18 @@ class SyncManager {
 
         if (!session) {
           this.state = 'idle';
+          this.notifyStatusChanged();
           return this.getSyncStatus();
         }
 
         if (operation === 'pull') {
           await pullAllFromSupabase();
+          pulledData = true;
         } else if (operation === 'push') {
           await pushAllPendingToSupabase();
         } else {
           await pullAllFromSupabase();
+          pulledData = true;
           await pushAllPendingToSupabase();
         }
         this.onDataChangedCallback?.();
@@ -172,10 +193,15 @@ class SyncManager {
         this.lastSyncedAt = new Date().toISOString();
         this.lastError = null;
         this.retryAttempts = 0;
+        this.notifyStatusChanged();
       } catch (error) {
+        if (pulledData) {
+          this.onDataChangedCallback?.();
+        }
         const message = error instanceof Error ? error.message : 'Cloud synchronization failed.';
         this.state = typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error';
         this.lastError = message;
+        this.notifyStatusChanged();
         this.scheduleRetry();
       } finally {
         this.inFlight = null;

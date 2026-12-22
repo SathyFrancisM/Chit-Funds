@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useMemo, useEffect, useCallback, useRef, ReactNode } from 'react';
 import { storageService } from '../services/storage';
-import { appendTamilMessageFooter } from '../utils/whatsappTemplates';
+import { appendMessageFooter } from '../utils/whatsappTemplates';
 import {
   DailyInspiration,
   getDailyInspiration,
@@ -239,7 +239,7 @@ export const PHRASE_DICTIONARY: Record<string, string> = {
   "Cashbook": "ரொக்கப் புத்தகம்",
   "Reminders": "நினைவூட்டல்கள்",
   "Settings": "அமைப்புகள்",
-  "SRI KARPAGAM SMALL SAVINGS": "ஸ்ரீ கற்பகம் சிறுசேமிப்புத் திட்டம்",
+  "SRI KARPAGAM SMALL SAVINGS": "ஸ்ரீ கற்பகம் சிறு சேமிப்புகள்",
   "Admin Suite": "நிர்வாகத் தொகுப்பு",
   "Local Database": "உள்ளகத் தரவுத்தளம்",
   "Supabase Cloud Active": "கிளவுட் தரவுத்தளம் இணைப்பில் உள்ளது",
@@ -985,8 +985,9 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   const getWinnerWhatsAppMessage = useMemo(() => {
     return (): string => {
-      return appendTamilMessageFooter(
-        TRANSLATIONS[language]?.whatsapp_winner_msg || TRANSLATIONS.en.whatsapp_winner_msg
+      return appendMessageFooter(
+        TRANSLATIONS[language]?.whatsapp_winner_msg || TRANSLATIONS.en.whatsapp_winner_msg,
+        language
       );
     };
   }, [language]);

@@ -7,6 +7,7 @@ import {
   pullMembershipsAndMerge,
   pullSchemesAndMerge,
   pullTransactionsAndMerge,
+  pushAllPendingToSupabase,
   pushMembersToSupabase,
   pushMembershipsToSupabase,
   pushSchemesToSupabase,
@@ -28,6 +29,7 @@ const mockDb = {
   authGetUserCalls: 0,
   failNextTransactionInsertConflict: false,
   simulateLegacyChitSchema: false,
+  simulateLegacyNotificationSchema: false,
   company: {
     id: '83177ffa-3a10-4337-9e52-420e0b3dac39',
     name: 'SRI KARPAGAM SMALL SAVINGS',
@@ -137,6 +139,34 @@ vi.mock('../lib/supabase', () => {
     ): { data: MockRow[]; error: { code?: string; message: string } | null } => {
       const source = tableFor(table);
       if (!source) return { data: [], error: { message: `Unknown table ${table}` } };
+
+      // Deployed production schema before applying 20261221000001_chit_owner_isolation.sql.
+      if (
+        table === 'chit_schemes' &&
+        mockDb.simulateLegacyChitSchema &&
+        rows.some((row) => Object.prototype.hasOwnProperty.call(row, 'owner_user_id'))
+      ) {
+        return {
+          data: [],
+          error: {
+            code: '42703',
+            message: "Could not find the 'owner_user_id' column of 'chit_schemes' in the schema cache",
+          },
+        };
+      }
+      if (
+        table === 'notifications' &&
+        mockDb.simulateLegacyNotificationSchema &&
+        rows.some((row) => Object.prototype.hasOwnProperty.call(row, 'user_id'))
+      ) {
+        return {
+          data: [],
+          error: {
+            code: '42703',
+            message: "Could not find the 'user_id' column of 'notifications' in the schema cache",
+          },
+        };
+      }
 
       if (table === 'financial_transactions' && mockDb.failNextTransactionInsertConflict) {
         mockDb.failNextTransactionInsertConflict = false;
@@ -365,6 +395,7 @@ const resetMockSupabase = () => {
   mockDb.authGetUserCalls = 0;
   mockDb.failNextTransactionInsertConflict = false;
   mockDb.simulateLegacyChitSchema = false;
+  mockDb.simulateLegacyNotificationSchema = false;
   uuidSeq = 1;
 };
 
@@ -648,7 +679,7 @@ describe('Supabase Sync & ID Mapping', () => {
     expect(metricsBeforeReloadA.payouts_disbursed).toBe(162000);
     expect(metricsBeforeReloadA.net_scheme_cash_in_hand).toBe(38000);
 
-    // Refresh / logout: persisted cache reloads without user-scoped chit data.
+    // Refresh: persisted cache reloads with user-scoped chit data intact.
     await storageService.flush();
     await storageService.initializeLocalDatabase();
     expect(
@@ -659,12 +690,19 @@ describe('Supabase Sync & ID Mapping', () => {
       }).reduce((sum, record) => sum + record.transaction.amount, 0)
     ).toBe(162000);
 
+    // Logout must not delete local records or sync mappings.
     await storageService.clearUserSessionCache();
+    await storageService.initializeLocalDatabase();
+    expect(storageService.getTransactions().length).toBeGreaterThan(0);
+    expect(storageService.getShuffleWinners().length).toBeGreaterThan(0);
+    expect(storageService.getSyncMapping('chit_scheme', chitA.id)?.sync_status).toBe('synced');
+
+    // A fresh device cache (or restored backup) pulls everything back from Supabase.
+    await storageService.clearLocalData();
     await storageService.initializeLocalDatabase();
     expect(storageService.getTransactions()).toHaveLength(0);
     expect(storageService.getShuffleWinners()).toHaveLength(0);
 
-    // Relogin with the same account pulls schemes, memberships, members and transactions.
     await syncCompanyFromSupabase();
     await pullMembersAndMerge(companyId);
     await pullSchemesAndMerge(companyId);
@@ -851,6 +889,150 @@ describe('Supabase Sync & ID Mapping', () => {
     expect(storageService.getSchemes()).toHaveLength(0);
     await storageService.initializeLocalDatabase();
     expect(storageService.getSchemes()).toHaveLength(0);
+  });
+
+  it('keeps failed legacy-schema records in SQLite across logout and syncs them once the ownership migration is deployed', async () => {
+    await syncCompanyFromSupabase();
+    const profile = storageService.getAllUsers().find((user) => user.id === SHAKTHI_ID)!;
+    await storageService.prepareUserSession(profile);
+
+    const member = storageService.addMember({
+      full_name: 'Laptop Test Member',
+      phone: '9000012345',
+      kyc_status: 'verified',
+    });
+    const scheme = storageService.createChitWithMembers(
+      {
+        ...baseSchemeData,
+        name: 'Laptop Test Scheme',
+        scheme_code: 'SYNC-TEST-LAPTOP-001',
+      },
+      [
+        {
+          tempId: 'tmp-laptop',
+          memberId: member.id,
+          fullName: member.full_name,
+          phone: member.phone,
+          phoneNormalized: member.phone_normalized,
+          seatNumber: 1,
+          expectedMonthlyContribution: 5000,
+          source: 'existing_directory',
+          isExistingMember: true,
+        },
+      ]
+    );
+    const membership = storageService.getMemberships(scheme.id)[0];
+    const tx = storageService.recordPayment({
+      chit_id: scheme.id,
+      member_id: member.id,
+      amount: 5000,
+      payment_method: 'cash',
+      installment_no: 1,
+    });
+    const notification = storageService.addNotification({
+      title: 'Laptop Test Note',
+      message: 'Must survive failed sync and logout',
+      type: 'info',
+    });
+
+    // Simulate the currently deployed production schema (ownership migration unapplied).
+    mockDb.simulateLegacyChitSchema = true;
+    mockDb.simulateLegacyNotificationSchema = true;
+
+    await expect(pushAllPendingToSupabase()).rejects.toThrow(
+      /20261221000001_chit_owner_isolation\.sql/
+    );
+
+    expect(mockDb.chit_schemes).toHaveLength(0);
+    expect(mockDb.chit_memberships).toHaveLength(0);
+    expect(mockDb.financial_transactions).toHaveLength(0);
+    expect(mockDb.notifications).toHaveLength(0);
+    expect(mockDb.company_members).toHaveLength(1);
+    expect(storageService.getSyncMapping('chit_scheme', scheme.id)).toMatchObject({
+      cloud_id: null,
+      sync_status: 'failed',
+    });
+    expect(storageService.getSyncMapping('chit_scheme', scheme.id)?.last_error).toContain(
+      '20261221000001_chit_owner_isolation.sql'
+    );
+    expect(storageService.getSyncMapping('chit_membership', membership.id)?.sync_status).toBe(
+      'failed'
+    );
+    expect(storageService.getSyncMapping('financial_transaction', tx.id)?.sync_status).toBe(
+      'failed'
+    );
+    expect(storageService.getSyncMapping('notification', notification.id)?.sync_status).toBe(
+      'failed'
+    );
+    expect(storageService.getSyncMapping('notification', notification.id)?.last_error).toContain(
+      '20261221000001_chit_owner_isolation.sql'
+    );
+
+    // Logout/reload must keep the local record and its failed mapping for retry.
+    await storageService.clearUserSessionCache();
+    await storageService.initializeLocalDatabase();
+    expect(storageService.getSchemes()).toContainEqual(
+      expect.objectContaining({ id: scheme.id, scheme_code: 'SYNC-TEST-LAPTOP-001' })
+    );
+    expect(storageService.getTransactions()).toContainEqual(
+      expect.objectContaining({ id: tx.id })
+    );
+    expect(storageService.getNotifications()).toContainEqual(
+      expect.objectContaining({ id: notification.id })
+    );
+    expect(storageService.getSyncMapping('chit_scheme', scheme.id)?.sync_status).toBe('failed');
+
+    // Apply the migration (simulated), sign back in, and retry the same pending rows.
+    mockDb.simulateLegacyChitSchema = false;
+    mockDb.simulateLegacyNotificationSchema = false;
+    await storageService.prepareUserSession(profile);
+    await pushAllPendingToSupabase();
+
+    expect(mockDb.chit_schemes).toHaveLength(1);
+    expect(mockDb.chit_schemes[0].owner_user_id).toBe(SHAKTHI_ID);
+    expect(mockDb.chit_memberships).toHaveLength(1);
+    expect(mockDb.financial_transactions).toHaveLength(1);
+    expect(mockDb.notifications).toHaveLength(1);
+    expect(mockDb.notifications[0].user_id).toBe(SHAKTHI_ID);
+    expect(storageService.getSyncMapping('chit_scheme', scheme.id)?.sync_status).toBe('synced');
+    expect(storageService.getSyncMapping('notification', notification.id)?.sync_status).toBe(
+      'synced'
+    );
+  });
+
+  it('reports syncManager error state when a push fails instead of claiming success', async () => {
+    const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { onLine: true },
+      configurable: true,
+    });
+    vi.useFakeTimers();
+    try {
+      await syncCompanyFromSupabase();
+      const profile = storageService.getAllUsers().find((user) => user.id === SHAKTHI_ID)!;
+      await storageService.prepareUserSession(profile);
+      mockDb.simulateLegacyNotificationSchema = true;
+      const notification = storageService.addNotification({
+        title: 'Blocked Notification',
+        message: 'Schema is missing notifications.user_id',
+        type: 'info',
+      });
+
+      const snapshot = await syncManager.sync();
+
+      expect(snapshot.state).toBe('error');
+      expect(snapshot.lastError).toContain('20261221000001_chit_owner_isolation.sql');
+      expect(snapshot.pendingCount).toBeGreaterThan(0);
+      expect(storageService.getSyncMapping('notification', notification.id)?.sync_status).toBe(
+        'failed'
+      );
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+      if (originalNavigator) {
+        Object.defineProperty(globalThis, 'navigator', originalNavigator);
+      }
+    }
   });
 
   it('deletes a legacy UUID chit whose local mapping was lost', async () => {

@@ -118,6 +118,21 @@ export const DEFAULT_WHATSAPP_TEMPLATES: WhatsAppTemplate[] = [
   },
 ];
 
+// Tamil text for the built-in WhatsApp templates. The stored template body is
+// kept untouched so switching back to English restores the original wording.
+export const TAMIL_WHATSAPP_TEMPLATE_BODIES: Record<string, string> = {
+  'tmpl-due-date':
+    'வணக்கம் {{member_name}}, {{company_name}} சார்பாக உங்கள் {{chit_name}} (இருக்கை {{seat_number}}) திட்டத்தின் {{amount}} தவணை {{due_date}} அன்று செலுத்த வேண்டியுள்ளது. கட்டண நிலை: {{payment_status}}. தயவுசெய்து உங்கள் கட்டணத்தை விரைவில் செலுத்தவும். நன்றி!',
+  'tmpl-overdue':
+    'அவசர நினைவூட்டல்: வணக்கம் {{member_name}}, {{chit_name}} (இருக்கை {{seat_number}}) திட்டத்தின் {{amount}} தவணை {{due_date}} அன்று செலுத்த வேண்டியிருந்தது; தற்போது நிலை {{payment_status}}. தயவுசெய்து நிலுவைத் தொகையை உடனே செலுத்தவும். ஏற்கனவே செலுத்தியிருந்தால் எங்களைத் தொடர்பு கொள்ளவும். - {{company_name}}',
+  'tmpl-confirmation':
+    'கட்டணம் பெறப்பட்டது: நன்றி {{member_name}}! உங்கள் {{chit_name}} (இருக்கை {{seat_number}}) திட்டத்திற்கான {{amount}} தவணைத் தொகை வெற்றிகரமாகப் பதிவு செய்யப்பட்டது. தற்போதைய நிலை: {{payment_status}}. - {{company_name}}',
+  'tmpl-monthly-installment':
+    'வணக்கம் {{member_name}}, {{chit_name}} திட்டத்திற்கான புதிய தவணைச் சுழற்சி தொடங்கியுள்ளது. இருக்கை {{seat_number}} திட்டத்திற்கான உங்கள் {{amount}} பங்களிப்பு {{due_date}} அன்று செலுத்த வேண்டியுள்ளது. - {{company_name}}',
+  'tmpl-announcement':
+    'சீட்டுத் திட்ட அறிவிப்பு: வணக்கம் {{member_name}}, {{chit_name}} (இருக்கை {{seat_number}}) தொடர்பான முக்கிய அறிவிப்பு. வரவிருக்கும் ஏலம் மற்றும் ஈவுத்தொகை மறுஆய்வு திட்டமிட்டபடி நடைபெறும். தற்போதைய கட்டண நிலை: {{payment_status}}. விவரங்களுக்கு {{company_name}} ஐத் தொடர்பு கொள்ளவும்.',
+};
+
 // Synchronous read cache backed by the local SQLite database.
 class StorageService {
   private readonly state = new Map<string, unknown>();
@@ -641,9 +656,13 @@ class StorageService {
     return false;
   }
 
+  /**
+   * Flushes local writes when the auth session ends. It intentionally does not
+   * delete SQLite records or sync mappings: unsynced/failed local changes must
+   * survive logout and retry on the next sign-in. Cross-account isolation is
+   * enforced by prepareUserSession() when a different authenticated user signs in.
+   */
   public async clearUserSessionCache(): Promise<void> {
-    this.clearUserScopedState();
-    this.setPreference('cache_owner_user_id', '');
     await this.flush();
   }
 

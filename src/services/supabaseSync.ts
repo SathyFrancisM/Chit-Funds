@@ -72,6 +72,24 @@ function isUniqueConflict(error: { code?: string | null; message?: string | null
   );
 }
 
+function describeSyncError(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : fallback;
+  if (
+    /owner_user_id/i.test(message) &&
+    /(does not exist|could not find|schema cache|column)/i.test(message)
+  ) {
+    return `${message} (apply supabase/migrations/20261221000001_chit_owner_isolation.sql)`;
+  }
+  if (
+    /notifications/i.test(message) &&
+    /user_id/i.test(message) &&
+    /(does not exist|could not find|schema cache|column)/i.test(message)
+  ) {
+    return `${message} (apply supabase/migrations/20261221000001_chit_owner_isolation.sql)`;
+  }
+  return message;
+}
+
 // ============================================================================
 // STEP 1 — Test company_members read
 // ============================================================================
@@ -463,13 +481,24 @@ export async function pushSchemesToSupabase(
       if (!cloudSchemeId) {
         const { data: existingByCode, error: lookupError } = await supabase
           .from('chit_schemes')
-          .select('id')
+          .select('*')
           .eq('company_id', companyId)
           .eq('scheme_code', scheme.scheme_code)
           .maybeSingle();
         if (lookupError) throw new Error(lookupError.message);
 
         if (existingByCode) {
+          const existingOwnerId = existingByCode.owner_user_id
+            ? String(existingByCode.owner_user_id)
+            : null;
+          if (existingOwnerId && existingOwnerId !== userId) {
+            storageService.markEntityFailed(
+              'chit_scheme',
+              scheme.id,
+              'Scheme code already belongs to another account.'
+            );
+            continue;
+          }
           cloudSchemeId = existingByCode.id;
           const { error: updateError } = await supabase
             .from('chit_schemes')
@@ -487,12 +516,23 @@ export async function pushSchemesToSupabase(
             if (isUniqueConflict(insertError)) {
               const { data: conflictRow, error: conflictLookupError } = await supabase
                 .from('chit_schemes')
-                .select('id')
+                .select('*')
                 .eq('company_id', companyId)
                 .eq('scheme_code', scheme.scheme_code)
                 .maybeSingle();
               if (conflictLookupError) throw new Error(conflictLookupError.message);
               if (conflictRow?.id) {
+                const conflictOwnerId = conflictRow.owner_user_id
+                  ? String(conflictRow.owner_user_id)
+                  : null;
+                if (conflictOwnerId && conflictOwnerId !== userId) {
+                  storageService.markEntityFailed(
+                    'chit_scheme',
+                    scheme.id,
+                    'Scheme code already belongs to another account.'
+                  );
+                  continue;
+                }
                 cloudSchemeId = conflictRow.id;
                 const { error: conflictUpdateError } = await supabase
                   .from('chit_schemes')
@@ -519,8 +559,11 @@ export async function pushSchemesToSupabase(
         await syncInstallmentSchedulesForScheme(scheme, cloudSchemeId);
       }
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Failed to sync chit scheme';
-      storageService.markEntityFailed('chit_scheme', scheme.id, msg);
+      storageService.markEntityFailed(
+        'chit_scheme',
+        scheme.id,
+        describeSyncError(error, 'Failed to sync chit scheme')
+      );
     }
   }
 }
@@ -1605,8 +1648,11 @@ export async function syncNotifications(
           storageService.markEntitySynced('notification', notif.id, inserted.id);
         }
       } catch (error) {
-        const msg = error instanceof Error ? error.message : 'Failed to sync notification';
-        storageService.markEntityFailed('notification', notif.id, msg);
+        storageService.markEntityFailed(
+          'notification',
+          notif.id,
+          describeSyncError(error, 'Failed to sync notification')
+        );
       }
     }
   }
@@ -1710,6 +1756,26 @@ export async function pushAllPendingToSupabase(): Promise<void> {
   await syncAuditLogs(companyId, userId, { push: true, pull: false });
   await syncNotifications(companyId, { push: true, pull: false }, userId);
   await storageService.flush();
+
+  // Per-entity sync catches failures so one bad row cannot block the rest.
+  // Surface those failures to syncManager instead of reporting a false success.
+  const unsynced = storageService
+    .getSyncMappings()
+    .filter((mapping) => mapping.sync_status !== 'synced');
+  if (unsynced.length > 0) {
+    const failed = unsynced.filter((mapping) => mapping.sync_status === 'failed');
+    const firstError = failed.find((mapping) => mapping.last_error)?.last_error;
+    if (failed.length > 0) {
+      throw new Error(
+        `Cloud sync failed for ${failed.length} record${failed.length === 1 ? '' : 's'}: ${
+          firstError || 'Unknown synchronization error'
+        }`
+      );
+    }
+    throw new Error(
+      `${unsynced.length} local record${unsynced.length === 1 ? ' is' : 's are'} still waiting to sync.`
+    );
+  }
 }
 
 export async function pullAllFromSupabase(): Promise<void> {

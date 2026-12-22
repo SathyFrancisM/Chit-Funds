@@ -30,7 +30,7 @@ import { formatCurrency, formatOrdinalDay } from '../../utils/financial';
 import { getAuthorizedChitContacts } from '../../utils/contactLedger';
 import { useLanguage } from '../../context/LanguageContext';
 import { BRAND_NAME } from '../../utils/brand';
-import { appendTamilMessageFooter, openWhatsAppDirect } from '../../utils/whatsappTemplates';
+import { appendMessageFooter, openWhatsAppDirect } from '../../utils/whatsappTemplates';
 import { formatDisplayDate } from '../../utils/date';
 
 interface DashboardViewProps {
@@ -74,9 +74,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     : { quote: dailyInspiration.english, author: dailyInspiration.authorEnglish };
 
   const handleShareQuoteWhatsApp = () => {
-    const text = appendTamilMessageFooter(language === 'ta'
-      ? `💡 *இன்றைய சேமிப்புப் பொன்மொழி:*\n\n"${dailyQuote.quote}"\n— *${dailyQuote.author}*\n\n━━━━━━━━━━━━━━━━━━━\n✨ *ChitFlow சீட்டு நிதி மேலாண்மை*`
-      : `💡 *Daily Financial & Motivational Inspiration:*\n\n"${dailyQuote.quote}"\n— *${dailyQuote.author}*\n\n━━━━━━━━━━━━━━━━━━━\n✨ *ChitFlow Chit Management Suite*`);
+    const text = appendMessageFooter(
+      language === 'ta'
+        ? `💡 *இன்றைய சேமிப்புப் பொன்மொழி:*\n\n"${dailyQuote.quote}"\n— *${dailyQuote.author}*\n\n━━━━━━━━━━━━━━━━━━━\n✨ *ChitFlow சீட்டு நிதி மேலாண்மை*`
+        : `💡 *Daily Financial & Motivational Inspiration:*\n\n"${dailyQuote.quote}"\n— *${dailyQuote.author}*\n\n━━━━━━━━━━━━━━━━━━━\n✨ *ChitFlow Chit Management Suite*`,
+      language
+    );
     openWhatsAppDirect('', text);
   };
 

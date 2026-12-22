@@ -52,9 +52,10 @@ import {
 import { storageService } from '../../services/storage';
 import {
   AVAILABLE_PLACEHOLDERS,
-  appendTamilMessageFooter,
+  appendMessageFooter,
   buildPaymentBalanceMessage,
 } from '../../utils/whatsappTemplates';
+import { useLanguage } from '../../context/LanguageContext';
 import { WhatsAppMessageEditorModal } from './WhatsAppMessageEditorModal';
 
 interface RemindersViewProps {
@@ -88,6 +89,7 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
   company,
   currentUser,
 }) => {
+  const { language } = useLanguage();
   // Main view navigation tabs
   const [activeMainTab, setActiveMainTab] = useState<'reminders' | 'history' | 'templates'>('reminders');
 
@@ -316,10 +318,13 @@ export const RemindersView: React.FC<RemindersViewProps> = ({
       nextMonthDue: item.nextMonthDue,
       nextMonthRemainingAmount: item.nextMonthRemainingAmount,
       remainingCredit: item.remainingCredit,
+      language,
     });
-    return appendTamilMessageFooter(
-      `Hi ${item.member.full_name}, this is a friendly reminder that your pending payment is ${formatCurrency(item.pendingDue)} for Seat #${item.membership.seat_number} (${item.scheme.name}). Please complete your payment at your earliest convenience.\n\n${balanceMessage}`
-    );
+    const reminderText =
+      language === 'ta'
+        ? `வணக்கம் ${item.member.full_name}, இருக்கை #${item.membership.seat_number} (${item.scheme.name}) திட்டத்திற்கான உங்கள் நிலுவைத் தொகை ${formatCurrency(item.pendingDue)}. தயவுசெய்து உங்கள் கட்டணத்தை விரைவில் செலுத்தவும்.\n\n${balanceMessage}`
+        : `Hi ${item.member.full_name}, this is a friendly reminder that your pending payment is ${formatCurrency(item.pendingDue)} for Seat #${item.membership.seat_number} (${item.scheme.name}). Please complete your payment at your earliest convenience.\n\n${balanceMessage}`;
+    return appendMessageFooter(reminderText, language);
   };
 
   const handleCopySms = (text: string, id: string) => {

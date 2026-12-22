@@ -41,9 +41,15 @@ import {
   DispatchBatch,
   WhatsAppJob,
 } from '../../services/whatsappApi';
-import { storageService } from '../../services/storage';
+import { storageService, TAMIL_WHATSAPP_TEMPLATE_BODIES } from '../../services/storage';
 import { formatCurrency } from '../../utils/financial';
+import { getLocalizedCompanyName } from '../../utils/paymentReceipt';
 import { useLanguage } from '../../context/LanguageContext';
+
+const localizeTemplateBody = (tmpl: WhatsAppTemplate, language: 'en' | 'ta'): string =>
+  language === 'ta' && tmpl.isSystem
+    ? TAMIL_WHATSAPP_TEMPLATE_BODIES[tmpl.id] || tmpl.body
+    : tmpl.body;
 
 interface WhatsAppMessageEditorModalProps {
   isOpen: boolean;
@@ -69,6 +75,7 @@ export const WhatsAppMessageEditorModal: React.FC<WhatsAppMessageEditorModalProp
   onOpenConfigModal,
 }) => {
   const { language } = useLanguage();
+  const localizedCompanyName = getLocalizedCompanyName(company.name, language);
 
   // Templates state
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
@@ -112,7 +119,7 @@ export const WhatsAppMessageEditorModal: React.FC<WhatsAppMessageEditorModalProp
       const dueTmpl = tmpls.find((t) => t.category === 'due_date') || tmpls[0];
       if (dueTmpl) {
         setSelectedTemplateId(dueTmpl.id);
-        setMessageText(dueTmpl.body);
+        setMessageText(localizeTemplateBody(dueTmpl, language));
         setIsDraftModified(false);
       }
 
@@ -132,7 +139,7 @@ export const WhatsAppMessageEditorModal: React.FC<WhatsAppMessageEditorModalProp
     return () => {
       if (pollingRef.current) clearInterval(pollingRef.current);
     };
-  }, [isOpen, config]);
+  }, [isOpen, config, language]);
 
   // Recipient analysis
   const { valid, invalid } = useMemo(() => {
@@ -150,7 +157,10 @@ export const WhatsAppMessageEditorModal: React.FC<WhatsAppMessageEditorModalProp
     if (!currentPreviewRecipient) return '';
     return renderWhatsAppTemplate(messageText, {
       memberName: currentPreviewRecipient.memberName,
-      chitName: currentPreviewRecipient.schemeName || defaultScheme?.name || 'Chit Scheme',
+      chitName:
+        currentPreviewRecipient.schemeName ||
+        defaultScheme?.name ||
+        (language === 'ta' ? 'சீட்டுத் திட்டம்' : 'Chit Scheme'),
       amount: currentPreviewRecipient.amountDue,
       amountPaid: currentPreviewRecipient.amountPaid,
       remainingAmount: currentPreviewRecipient.remainingAmount,
@@ -161,17 +171,17 @@ export const WhatsAppMessageEditorModal: React.FC<WhatsAppMessageEditorModalProp
       dueDate: currentPreviewRecipient.dueDate,
       paymentStatus: currentPreviewRecipient.paymentStatus || 'Due',
       seatNumber: currentPreviewRecipient.seatNumber,
-      companyName: company.name,
+      companyName: localizedCompanyName,
       language,
     });
-  }, [messageText, currentPreviewRecipient, defaultScheme, company.name, language]);
+  }, [messageText, currentPreviewRecipient, defaultScheme, localizedCompanyName, language]);
 
   // Handle template selection change
   const handleSelectTemplate = (templateId: string) => {
     setSelectedTemplateId(templateId);
     const tmpl = templates.find((t) => t.id === templateId);
     if (tmpl) {
-      setMessageText(tmpl.body);
+      setMessageText(localizeTemplateBody(tmpl, language));
       setIsDraftModified(false);
     }
   };
@@ -253,7 +263,7 @@ export const WhatsAppMessageEditorModal: React.FC<WhatsAppMessageEditorModalProp
           dueDate: r.dueDate,
           paymentStatus: r.paymentStatus,
           seatNumber: r.seatNumber,
-          companyName: company.name,
+          companyName: localizedCompanyName,
           language,
         }),
       }));
@@ -381,7 +391,7 @@ export const WhatsAppMessageEditorModal: React.FC<WhatsAppMessageEditorModalProp
       dueDate: recipient.dueDate,
       paymentStatus: recipient.paymentStatus,
       seatNumber: recipient.seatNumber,
-      companyName: company.name,
+      companyName: localizedCompanyName,
       language,
     });
 

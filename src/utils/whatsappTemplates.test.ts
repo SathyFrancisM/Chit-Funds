@@ -4,6 +4,7 @@ import {
   validateRecipientPhone,
   categorizeRecipients,
   buildWhatsAppDirectUrl,
+  ENGLISH_MESSAGE_FOOTER,
   TAMIL_MESSAGE_FOOTER,
 } from './whatsappTemplates';
 import { ReminderRecipientInfo } from '../types';
@@ -41,14 +42,14 @@ describe('WhatsApp Templates Utilities', () => {
         chitName: 'Scheme B',
       });
 
-      expect(rendered).toBe(`Reminder: Vikram, due ₹10,000 for Scheme B\n\n${TAMIL_MESSAGE_FOOTER}`);
+      expect(rendered).toBe(`Reminder: Vikram, due ₹10,000 for Scheme B\n\n${ENGLISH_MESSAGE_FOOTER}`);
     });
 
     it('supplies sensible defaults when fields are missing', () => {
       const template = 'Hello {{member_name}} from {{company_name}}, amount: {{amount}}';
       const rendered = renderWhatsAppTemplate(template, {});
 
-      expect(rendered).toBe(`Hello Member from Chit Funds, amount: ₹0\n\n${TAMIL_MESSAGE_FOOTER}`);
+      expect(rendered).toBe(`Hello Member from Chit Funds, amount: ₹0\n\n${ENGLISH_MESSAGE_FOOTER}`);
     });
 
     it('includes paid and remaining amounts and handles additional payment credit', () => {
@@ -58,7 +59,7 @@ describe('WhatsApp Templates Utilities', () => {
       });
       expect(partial).toContain('Amount paid so far for this installment: ₹4,000.');
       expect(partial).toContain('Remaining amount to pay: ₹1,000.');
-      expect(partial.endsWith(TAMIL_MESSAGE_FOOTER)).toBe(true);
+      expect(partial.endsWith(ENGLISH_MESSAGE_FOOTER)).toBe(true);
 
       const overpaid = renderWhatsAppTemplate('Payment receipt', {
         amountPaid: 12000,
@@ -70,7 +71,22 @@ describe('WhatsApp Templates Utilities', () => {
       expect(overpaid).toContain('Additional amount paid: ₹2,000.');
       expect(overpaid).toContain('you need to pay ₹8,000 next month.');
       expect(overpaid).not.toContain('Remaining amount to pay');
-      expect(overpaid.endsWith(TAMIL_MESSAGE_FOOTER)).toBe(true);
+      expect(overpaid.endsWith(ENGLISH_MESSAGE_FOOTER)).toBe(true);
+    });
+
+    it('uses the Tamil footer and balance lines when Tamil is selected', () => {
+      const rendered = renderWhatsAppTemplate('Payment reminder', {
+        amountPaid: 4000,
+        remainingAmount: 1000,
+        language: 'ta',
+      });
+
+      expect(rendered).toContain('இந்த தவணைக்காக இதுவரை செலுத்திய தொகை: ₹4,000.');
+      expect(rendered).toContain('செலுத்த வேண்டிய மீதமுள்ள தொகை: ₹1,000.');
+      expect(rendered.endsWith(TAMIL_MESSAGE_FOOTER)).toBe(true);
+      expect(rendered).not.toContain('Amount paid so far');
+      expect(rendered).not.toContain('Remaining amount to pay');
+      expect(rendered).not.toContain(ENGLISH_MESSAGE_FOOTER);
     });
   });
 

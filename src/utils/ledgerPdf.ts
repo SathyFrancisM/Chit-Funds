@@ -1,5 +1,10 @@
 import { jsPDF } from 'jspdf';
 import { formatDisplayDate } from './date';
+import {
+  getLocalizedCompanyName,
+  MESSAGE_FOOTERS,
+  type ReceiptLanguage,
+} from './paymentReceipt';
 
 export interface LedgerPdfRow {
   date: string;
@@ -33,20 +38,89 @@ export interface PaymentReceiptPdfDetails {
   nextMonthDue?: number;
   nextMonthRemainingDue?: number;
   remainingCredit?: number;
+  language?: ReceiptLanguage;
 }
 
-export async function downloadPaymentReceiptPdf(details: PaymentReceiptPdfDetails): Promise<void> {
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' });
+export interface PaymentReceiptPdfLabels {
+  title: string;
+  customerName: string;
+  chitName: string;
+  amountReceived: string;
+  paymentDate: string;
+  paymentMode: string;
+  totalPaid: string;
+  additionalAmountPaid: string;
+  nextMonthInstallment: string;
+  nextMonthPayableAfterCredit: string;
+  advanceCreditAfterNextMonth: string;
+  remainingDue: string;
+  subscriberFallback: string;
+  chitFallback: string;
+  closing: string;
+}
+
+export function getPaymentReceiptPdfLabels(
+  language: ReceiptLanguage = 'en'
+): PaymentReceiptPdfLabels {
+  if (language === 'ta') {
+    return {
+      title: 'பணம் செலுத்தியதற்கான உறுதி ரசீது',
+      customerName: 'சந்தாதாரர் பெயர்',
+      chitName: 'திட்டத்தின் பெயர்',
+      amountReceived: 'பெறப்பட்ட தொகை',
+      paymentDate: 'செலுத்திய தேதி',
+      paymentMode: 'செலுத்திய முறை',
+      totalPaid: 'இந்த தவணைக்காக இதுவரை செலுத்திய தொகை',
+      additionalAmountPaid: 'கூடுதலாக செலுத்திய தொகை',
+      nextMonthInstallment: 'அடுத்த மாத தவணை',
+      nextMonthPayableAfterCredit: 'முன்பணம் கழித்த பிறகு அடுத்த மாதம் செலுத்த வேண்டியது',
+      advanceCreditAfterNextMonth: 'அடுத்த மாதத்திற்குப் பிறகு மீதமுள்ள முன்பணம்',
+      remainingDue: 'மீதமுள்ள தொகை',
+      subscriberFallback: 'சந்தாதாரர்',
+      chitFallback: 'சீட்டுத் திட்டம்',
+      closing: MESSAGE_FOOTERS.ta,
+    };
+  }
+
+  return {
+    title: 'Payment Receipt',
+    customerName: 'Customer name',
+    chitName: 'Chit name',
+    amountReceived: 'Amount received',
+    paymentDate: 'Payment date',
+    paymentMode: 'Payment mode',
+    totalPaid: 'Total paid this installment',
+    additionalAmountPaid: 'Additional amount paid',
+    nextMonthInstallment: "Next month's installment",
+    nextMonthPayableAfterCredit: 'Next month payable after credit',
+    advanceCreditAfterNextMonth: 'Advance credit after next month',
+    remainingDue: 'Remaining due',
+    subscriberFallback: 'Subscriber',
+    chitFallback: 'Chit Scheme',
+    closing: MESSAGE_FOOTERS.en,
+  };
+}
+
+function formatPdfAmount(amount: number): string {
+  return `INR ${(amount || 0).toLocaleString('en-IN')}`;
+}
+
+function drawTextPaymentReceiptPdf(
+  pdf: jsPDF,
+  details: PaymentReceiptPdfDetails,
+  labels: PaymentReceiptPdfLabels
+): void {
   const pageWidth = pdf.internal.pageSize.getWidth();
   const centerX = pageWidth / 2;
+  const businessName = getLocalizedCompanyName(details.businessName, details.language);
   let y = 22;
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(16);
-  pdf.text(details.businessName || 'Chit Fund', centerX, y, { align: 'center' });
+  pdf.text(businessName, centerX, y, { align: 'center' });
   y += 11;
   pdf.setFontSize(13);
-  pdf.text('Payment Receipt', centerX, y, { align: 'center' });
+  pdf.text(labels.title, centerX, y, { align: 'center' });
   y += 8;
   pdf.setDrawColor(180);
   pdf.line(14, y, pageWidth - 14, y);
@@ -54,83 +128,278 @@ export async function downloadPaymentReceiptPdf(details: PaymentReceiptPdfDetail
 
   pdf.setFontSize(10);
   pdf.setFont('helvetica', 'normal');
-  pdf.text('Customer name', 16, y);
+  pdf.text(labels.customerName, 16, y);
   pdf.setFont('helvetica', 'bold');
-  pdf.text(details.subscriberName || 'Subscriber', pageWidth - 16, y, { align: 'right' });
+  pdf.text(details.subscriberName || labels.subscriberFallback, pageWidth - 16, y, { align: 'right' });
   y += 9;
   pdf.setFont('helvetica', 'normal');
-  pdf.text('Chit name', 16, y);
+  pdf.text(labels.chitName, 16, y);
   pdf.setFont('helvetica', 'bold');
-  pdf.text(details.chitName || 'Chit Scheme', pageWidth - 16, y, { align: 'right' });
+  pdf.text(details.chitName || labels.chitFallback, pageWidth - 16, y, { align: 'right' });
   y += 12;
 
   pdf.setFillColor(239, 253, 244);
   pdf.roundedRect(14, y - 5, pageWidth - 28, 22, 3, 3, 'F');
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(9);
-  pdf.text('Amount received', centerX, y + 2, { align: 'center' });
+  pdf.text(labels.amountReceived, centerX, y + 2, { align: 'center' });
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(16);
   pdf.setTextColor(21, 128, 61);
-  pdf.text(`INR ${details.amountReceived.toLocaleString('en-IN')}`, centerX, y + 11, { align: 'center' });
+  pdf.text(formatPdfAmount(details.amountReceived), centerX, y + 11, { align: 'center' });
   pdf.setTextColor(0, 0, 0);
   y += 29;
 
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(10);
-  pdf.text('Payment date', 16, y);
+  pdf.text(labels.paymentDate, 16, y);
   pdf.setFont('helvetica', 'bold');
   pdf.text(details.paymentDate, pageWidth - 16, y, { align: 'right' });
   y += 9;
   pdf.setFont('helvetica', 'normal');
-  pdf.text('Payment mode', 16, y);
+  pdf.text(labels.paymentMode, 16, y);
   pdf.setFont('helvetica', 'bold');
   pdf.text(details.paymentMode, pageWidth - 16, y, { align: 'right' });
   y += 9;
 
   if (details.totalPaid !== undefined) {
     pdf.setFont('helvetica', 'normal');
-    pdf.text('Total paid this installment', 16, y);
+    pdf.text(labels.totalPaid, 16, y);
     pdf.setFont('helvetica', 'bold');
-    pdf.text(`INR ${(details.totalPaid || 0).toLocaleString('en-IN')}`, pageWidth - 16, y, { align: 'right' });
+    pdf.text(formatPdfAmount(details.totalPaid || 0), pageWidth - 16, y, { align: 'right' });
     y += 9;
   }
 
   if ((details.advanceCredit || 0) > 0) {
     pdf.setFont('helvetica', 'normal');
-    pdf.text('Additional amount paid', 16, y);
+    pdf.text(labels.additionalAmountPaid, 16, y);
     pdf.setFont('helvetica', 'bold');
-    pdf.text(`INR ${(details.advanceCredit || 0).toLocaleString('en-IN')}`, pageWidth - 16, y, { align: 'right' });
+    pdf.text(formatPdfAmount(details.advanceCredit || 0), pageWidth - 16, y, { align: 'right' });
     y += 9;
 
     if (details.nextMonthDue !== undefined) {
       pdf.setFont('helvetica', 'normal');
-      pdf.text("Next month's installment", 16, y);
+      pdf.text(labels.nextMonthInstallment, 16, y);
       pdf.setFont('helvetica', 'bold');
-      pdf.text(`INR ${details.nextMonthDue.toLocaleString('en-IN')}`, pageWidth - 16, y, { align: 'right' });
+      pdf.text(formatPdfAmount(details.nextMonthDue), pageWidth - 16, y, { align: 'right' });
       y += 9;
       pdf.setFont('helvetica', 'normal');
-      pdf.text('Next month payable after credit', 16, y);
+      pdf.text(labels.nextMonthPayableAfterCredit, 16, y);
       pdf.setFont('helvetica', 'bold');
-      pdf.text(`INR ${(details.nextMonthRemainingDue || 0).toLocaleString('en-IN')}`, pageWidth - 16, y, { align: 'right' });
+      pdf.text(formatPdfAmount(details.nextMonthRemainingDue || 0), pageWidth - 16, y, { align: 'right' });
       y += 9;
 
       if ((details.remainingCredit || 0) > 0) {
         pdf.setFont('helvetica', 'normal');
-        pdf.text('Advance credit after next month', 16, y);
+        pdf.text(labels.advanceCreditAfterNextMonth, 16, y);
         pdf.setFont('helvetica', 'bold');
-        pdf.text(`INR ${(details.remainingCredit || 0).toLocaleString('en-IN')}`, pageWidth - 16, y, { align: 'right' });
+        pdf.text(formatPdfAmount(details.remainingCredit || 0), pageWidth - 16, y, { align: 'right' });
         y += 9;
       }
     }
   } else if (details.remainingDue !== undefined) {
     pdf.setFont('helvetica', 'normal');
-    pdf.text('Remaining due', 16, y);
+    pdf.text(labels.remainingDue, 16, y);
     pdf.setFont('helvetica', 'bold');
     const hasRemainingDue = details.remainingDue > 0;
     pdf.setTextColor(hasRemainingDue ? 185 : 21, hasRemainingDue ? 28 : 128, hasRemainingDue ? 28 : 61);
-    pdf.text(`INR ${(details.remainingDue || 0).toLocaleString('en-IN')}`, pageWidth - 16, y, { align: 'right' });
+    pdf.text(formatPdfAmount(details.remainingDue || 0), pageWidth - 16, y, { align: 'right' });
     pdf.setTextColor(0, 0, 0);
+    y += 9;
+  }
+
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  pdf.text(labels.closing, centerX, Math.min(Math.max(y + 6, 180), 200), { align: 'center' });
+}
+
+function drawTamilReceiptImage(
+  pdf: jsPDF,
+  details: PaymentReceiptPdfDetails,
+  labels: PaymentReceiptPdfLabels
+): boolean {
+  if (typeof document === 'undefined') return false;
+
+  const canvas = document.createElement('canvas');
+  const width = 1240;
+  const height = Math.round(width * (210 / 148));
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const pxPerMm = width / 148;
+  const px = (mm: number) => mm * pxPerMm;
+  const fontFamily = '"Noto Sans Tamil", "Nirmala UI", "Latha", "Tamil Sangam MN", Arial, sans-serif';
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, width, height);
+
+  const drawText = (
+    text: string,
+    xMm: number,
+    yMm: number,
+    options: {
+      size?: number;
+      weight?: 'normal' | 'bold';
+      align?: 'left' | 'right' | 'center';
+      color?: string;
+      maxWidthMm?: number;
+    } = {}
+  ) => {
+    const {
+      size = 10,
+      weight = 'normal',
+      align = 'left',
+      color = '#000000',
+      maxWidthMm,
+    } = options;
+    let fontSize = size;
+    const setFont = () => {
+      ctx.font = `${weight} ${Math.max(1, Math.round(px(fontSize * 0.3528)))}px ${fontFamily}`;
+    };
+    setFont();
+    if (maxWidthMm) {
+      while (fontSize > 5 && ctx.measureText(text).width > px(maxWidthMm)) {
+        fontSize -= 0.5;
+        setFont();
+      }
+    }
+    ctx.fillStyle = color;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(text, px(xMm), px(yMm));
+  };
+
+  const drawRow = (
+    label: string,
+    value: string,
+    yMm: number,
+    color = '#000000'
+  ) => {
+    drawText(label, 16, yMm, { size: 10, maxWidthMm: 62, color });
+    drawText(value, pageWidth - 16, yMm, {
+      size: 10,
+      weight: 'bold',
+      align: 'right',
+      color,
+      maxWidthMm: 60,
+    });
+  };
+
+  const businessName = getLocalizedCompanyName(details.businessName, details.language);
+  drawText(businessName, pageWidth / 2, 22, {
+    size: 16,
+    weight: 'bold',
+    align: 'center',
+    maxWidthMm: 120,
+  });
+  drawText(labels.title, pageWidth / 2, 33, {
+    size: 13,
+    weight: 'bold',
+    align: 'center',
+    maxWidthMm: 120,
+  });
+
+  ctx.fillStyle = '#B4B4B4';
+  ctx.fillRect(px(14), px(41), px(pageWidth - 28), Math.max(1, px(0.3)));
+
+  drawRow(
+    labels.customerName,
+    details.subscriberName || labels.subscriberFallback,
+    53
+  );
+  drawRow(labels.chitName, details.chitName || labels.chitFallback, 62);
+
+  ctx.fillStyle = '#EFFDF4';
+  ctx.fillRect(px(14), px(69), px(pageWidth - 28), px(22));
+  drawText(labels.amountReceived, pageWidth / 2, 76, {
+    size: 9,
+    align: 'center',
+  });
+  drawText(formatPdfAmount(details.amountReceived), pageWidth / 2, 85, {
+    size: 16,
+    weight: 'bold',
+    align: 'center',
+    color: '#15803D',
+  });
+
+  let y = 103;
+  drawRow(labels.paymentDate, details.paymentDate, y);
+  y += 9;
+  drawRow(labels.paymentMode, details.paymentMode, y);
+  y += 9;
+
+  if (details.totalPaid !== undefined) {
+    drawRow(labels.totalPaid, formatPdfAmount(details.totalPaid || 0), y);
+    y += 9;
+  }
+
+  if ((details.advanceCredit || 0) > 0) {
+    drawRow(labels.additionalAmountPaid, formatPdfAmount(details.advanceCredit || 0), y);
+    y += 9;
+
+    if (details.nextMonthDue !== undefined) {
+      drawRow(labels.nextMonthInstallment, formatPdfAmount(details.nextMonthDue), y);
+      y += 9;
+      drawRow(
+        labels.nextMonthPayableAfterCredit,
+        formatPdfAmount(details.nextMonthRemainingDue || 0),
+        y
+      );
+      y += 9;
+
+      if ((details.remainingCredit || 0) > 0) {
+        drawRow(
+          labels.advanceCreditAfterNextMonth,
+          formatPdfAmount(details.remainingCredit || 0),
+          y
+        );
+        y += 9;
+      }
+    }
+  } else if (details.remainingDue !== undefined) {
+    const hasRemainingDue = details.remainingDue > 0;
+    drawRow(
+      labels.remainingDue,
+      formatPdfAmount(details.remainingDue || 0),
+      y,
+      hasRemainingDue ? '#B91C1C' : '#15803D'
+    );
+    y += 9;
+  }
+
+  const closingY = Math.min(Math.max(y + 6, 182), 200);
+  drawText(labels.closing, pageWidth / 2, closingY, {
+    size: 9,
+    align: 'center',
+    color: '#374151',
+    maxWidthMm: 120,
+  });
+
+  pdf.addImage(canvas.toDataURL('image/png'), 'PNG', 0, 0, pageWidth, pageHeight);
+  return true;
+}
+
+export async function downloadPaymentReceiptPdf(details: PaymentReceiptPdfDetails): Promise<void> {
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a5' });
+  const language: ReceiptLanguage = details.language === 'ta' ? 'ta' : 'en';
+  const labels = getPaymentReceiptPdfLabels(language);
+  const localizedDetails: PaymentReceiptPdfDetails = {
+    ...details,
+    language,
+    businessName: getLocalizedCompanyName(details.businessName, language),
+  };
+
+  if (language === 'ta') {
+    const renderedAsImage = drawTamilReceiptImage(pdf, localizedDetails, labels);
+    if (!renderedAsImage) {
+      drawTextPaymentReceiptPdf(pdf, localizedDetails, labels);
+    }
+  } else {
+    drawTextPaymentReceiptPdf(pdf, localizedDetails, labels);
   }
 
   const filename = `payment-receipt-${Date.now()}.pdf`;

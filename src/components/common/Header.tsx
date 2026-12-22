@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Menu,
   Search,
@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { UserProfile } from '../../types';
 import { useLanguage } from '../../context/LanguageContext';
+import { syncManager, SyncStatusSnapshot } from '../../services/syncManager';
 
 interface HeaderProps {
   onToggleMobileSidebar: () => void;
@@ -38,6 +39,28 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleTheme,
 }) => {
   const { language, setLanguage, t, translateRole } = useLanguage();
+  const [syncStatus, setSyncStatus] = useState<SyncStatusSnapshot>(() =>
+    syncManager.getSyncStatus()
+  );
+
+  useEffect(() => syncManager.subscribe(setSyncStatus), []);
+
+  const syncLabel =
+    !syncStatus.isOnline || syncStatus.state === 'offline'
+      ? t('Offline')
+      : syncStatus.state === 'error' ||
+          syncStatus.pendingCount > 0 ||
+          syncStatus.state === 'syncing'
+        ? t('Pending')
+        : t('Synced');
+  const syncDotClass =
+    !syncStatus.isOnline || syncStatus.state === 'offline'
+      ? 'bg-amber-500'
+      : syncStatus.state === 'error'
+        ? 'bg-red-600'
+        : syncStatus.pendingCount > 0 || syncStatus.state === 'syncing'
+          ? 'bg-amber-500'
+          : 'bg-emerald-600';
 
   return (
     <header className="app-header sticky top-0 z-30 h-16 min-w-0 gap-2 backdrop-blur-sm border-b px-3 sm:px-6 flex items-center justify-between">
@@ -107,10 +130,13 @@ export const Header: React.FC<HeaderProps> = ({
           {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
         </button>
 
-        {/* Connection Status Indicator */}
-        <div className="hidden md:flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-800 text-xs font-medium">
-          <span className={`w-1.5 h-1.5 rounded-full ${typeof navigator !== 'undefined' && !navigator.onLine ? 'bg-amber-500' : 'bg-emerald-600'}`} />
-          <span>{typeof navigator !== 'undefined' && !navigator.onLine ? t('Offline') : t('Synced')}</span>
+        {/* Sync Status Indicator */}
+        <div
+          className="hidden md:flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-800 text-xs font-medium"
+          title={syncStatus.lastError || undefined}
+        >
+          <span className={`w-1.5 h-1.5 rounded-full ${syncDotClass}`} />
+          <span>{syncLabel}</span>
         </div>
 
         {/* Authenticated account and logout */}

@@ -1,5 +1,17 @@
 import { formatCurrency } from './financial';
 import { ReminderRecipientInfo } from '../types';
+import {
+  buildPaymentBalanceMessage,
+  formatLocalizedPaymentStatus,
+  getLocalizedBrandName,
+  getMessageFooter,
+  MESSAGE_FOOTERS,
+  type PaymentBalanceMessageData,
+  type ReceiptLanguage,
+} from './paymentReceipt';
+
+export { buildPaymentBalanceMessage };
+export type { PaymentBalanceMessageData };
 
 export interface PlaceholderDefinition {
   tag: string;
@@ -52,77 +64,35 @@ export const AVAILABLE_PLACEHOLDERS: PlaceholderDefinition[] = [
   },
 ];
 
-export interface TemplateRenderData {
+export interface TemplateRenderData extends PaymentBalanceMessageData {
   memberName?: string;
   chitName?: string;
   amount?: number | string;
-  amountPaid?: number;
-  remainingAmount?: number;
-  advanceCredit?: number;
-  nextMonthDue?: number;
-  nextMonthRemainingAmount?: number;
-  remainingCredit?: number;
   dueDate?: string;
   paymentStatus?: string;
   seatNumber?: number | string;
   companyName?: string;
-  language?: 'en' | 'ta';
 }
 
-export const TAMIL_MESSAGE_FOOTER = 'Thank you connecting with us!';
+export const ENGLISH_MESSAGE_FOOTER = MESSAGE_FOOTERS.en;
+export const TAMIL_MESSAGE_FOOTER = MESSAGE_FOOTERS.ta;
 
-export function appendTamilMessageFooter(message: string): string {
+export function appendMessageFooter(
+  message: string,
+  language: ReceiptLanguage = 'en'
+): string {
+  const footer = getMessageFooter(language);
   const trimmedMessage = message.trimEnd();
-  if (!trimmedMessage) return TAMIL_MESSAGE_FOOTER;
-  if (trimmedMessage.endsWith(TAMIL_MESSAGE_FOOTER)) return trimmedMessage;
-  return `${trimmedMessage}\n\n${TAMIL_MESSAGE_FOOTER}`;
+  if (!trimmedMessage) return footer;
+  if (trimmedMessage.endsWith(footer)) return trimmedMessage;
+  return `${trimmedMessage}\n\n${footer}`;
 }
 
-export function buildPaymentBalanceMessage(data: TemplateRenderData): string {
-  if (data.amountPaid === undefined && data.remainingAmount === undefined) return '';
-
-  const isTamil = data.language === 'ta';
-  const paid = formatCurrency(data.amountPaid || 0);
-  const remaining = formatCurrency(data.remainingAmount || 0);
-  const credit = formatCurrency(data.advanceCredit || 0);
-
-  if ((data.advanceCredit || 0) > 0) {
-    const lines = [
-      isTamil
-        ? `இந்த தவணைக்காக இதுவரை செலுத்திய தொகை: ${paid}.`
-        : `Amount paid so far for this installment: ${paid}.`,
-      isTamil
-        ? `கூடுதலாக செலுத்திய தொகை: ${credit}.`
-        : `Additional amount paid: ${credit}.`,
-    ];
-
-    if (data.nextMonthDue !== undefined) {
-      lines.push(
-        isTamil
-          ? `அடுத்த மாத தவணை ${formatCurrency(data.nextMonthDue)}. முன்பணத்தை கழித்த பிறகு அடுத்த மாதம் செலுத்த வேண்டியது ${formatCurrency(data.nextMonthRemainingAmount || 0)}.`
-          : `Next month's installment is ${formatCurrency(data.nextMonthDue)}; after applying this credit and any payments recorded, you need to pay ${formatCurrency(data.nextMonthRemainingAmount || 0)} next month.`
-      );
-      if ((data.remainingCredit || 0) > 0) {
-        lines.push(
-          isTamil
-            ? `அடுத்த மாத தவணைக்குப் பிறகும் மீதமுள்ள முன்பணம்: ${formatCurrency(data.remainingCredit)}.`
-            : `Advance credit remaining after next month's installment: ${formatCurrency(data.remainingCredit)}.`
-        );
-      }
-    } else {
-      lines.push(
-        isTamil
-          ? 'இந்த சீட்டில் அடுத்த தவணை இல்லை; கூடுதல் தொகை முன்பணமாக பதிவு செய்யப்பட்டுள்ளது.'
-          : 'There is no further scheduled installment in this chit; the additional amount is recorded as advance credit.'
-      );
-    }
-
-    return lines.join('\n');
-  }
-
-  return isTamil
-    ? `இந்த தவணைக்காக இதுவரை செலுத்திய தொகை: ${paid}.\nசெலுத்த வேண்டிய மீதித் தொகை: ${remaining}.`
-    : `Amount paid so far for this installment: ${paid}.\nRemaining amount to pay: ${remaining}.`;
+export function appendTamilMessageFooter(
+  message: string,
+  language: ReceiptLanguage = 'en'
+): string {
+  return appendMessageFooter(message, language);
 }
 
 /**
@@ -131,20 +101,27 @@ export function buildPaymentBalanceMessage(data: TemplateRenderData): string {
 export function renderWhatsAppTemplate(templateText: string, data: TemplateRenderData): string {
   if (!templateText) return '';
 
-  const memberName = data.memberName || 'Member';
-  const chitName = data.chitName || 'Chit Scheme';
+  const isTamil = data.language === 'ta';
+  const memberName = data.memberName || (isTamil ? 'சந்தாதாரர்' : 'Member');
+  const chitName = data.chitName || (isTamil ? 'சீட்டுத் திட்டம்' : 'Chit Scheme');
   const amountStr =
     typeof data.amount === 'number'
       ? formatCurrency(data.amount)
       : data.amount || '₹0';
-  const dueDate = data.dueDate || '10th of this month';
-  const paymentStatus = data.paymentStatus || 'Pending';
+  const dueDate = data.dueDate || (isTamil ? 'இந்த மாதம் 10-ஆம் தேதி' : '10th of this month');
+  const paymentStatus = formatLocalizedPaymentStatus(
+    data.paymentStatus || (isTamil ? 'நிலுவை' : 'Pending'),
+    data.language
+  );
   const seatStr = data.seatNumber
     ? String(data.seatNumber).startsWith('#')
       ? String(data.seatNumber)
       : `#${data.seatNumber}`
-    : 'N/A';
-  const companyName = data.companyName || 'Chit Funds';
+    : isTamil
+      ? 'இல்லை'
+      : 'N/A';
+  const companyName =
+    data.companyName || (isTamil ? getLocalizedBrandName('ta') : 'Chit Funds');
 
   const rendered = templateText
     .replace(/\{\{member_name\}\}/gi, memberName)
@@ -155,7 +132,10 @@ export function renderWhatsAppTemplate(templateText: string, data: TemplateRende
     .replace(/\{\{seat_number\}\}/gi, seatStr)
     .replace(/\{\{company_name\}\}/gi, companyName);
   const balanceMessage = buildPaymentBalanceMessage(data);
-  return appendTamilMessageFooter(balanceMessage ? `${rendered.trimEnd()}\n\n${balanceMessage}` : rendered);
+  return appendMessageFooter(
+    balanceMessage ? `${rendered.trimEnd()}\n\n${balanceMessage}` : rendered,
+    data.language
+  );
 }
 
 /**
