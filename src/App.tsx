@@ -738,6 +738,7 @@ export function App() {
               currentUser={currentUser}
               schemes={schemes}
               members={members}
+              memberships={memberships}
               transactions={transactions}
               onOpenCreateChit={() => setIsCreateChitOpen(true)}
               onOpenAddMember={() => setIsAddMemberOpen(true)}

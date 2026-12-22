@@ -22,10 +22,12 @@ import {
   ChitScheme,
   CompanyMember,
   CompanyProfile,
+  ChitMembership,
   FinancialTransaction,
   UserProfile,
 } from '../../types';
 import { formatCurrency, formatOrdinalDay } from '../../utils/financial';
+import { getAuthorizedChitContacts } from '../../utils/contactLedger';
 import { useLanguage } from '../../context/LanguageContext';
 import { BRAND_NAME } from '../../utils/brand';
 import { appendTamilMessageFooter, openWhatsAppDirect } from '../../utils/whatsappTemplates';
@@ -36,6 +38,7 @@ interface DashboardViewProps {
   currentUser: UserProfile;
   schemes: ChitScheme[];
   members: CompanyMember[];
+  memberships: ChitMembership[];
   transactions: FinancialTransaction[];
   onOpenCreateChit: () => void;
   onOpenAddMember: () => void;
@@ -50,6 +53,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   currentUser,
   schemes,
   members,
+  memberships,
   transactions,
   onOpenCreateChit,
   onOpenAddMember,
@@ -129,9 +133,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       return diffDays <= 60 && diffDays >= 0;
     });
 
+    const authorizedContacts = getAuthorizedChitContacts(members, memberships, schemes);
+
     return {
       activeChitsCount: activeSchemes.length,
-      totalMembersCount: members.length,
+      totalMembersCount: authorizedContacts.length,
       totalGrossCollected,
       cashCollected,
       upiCollected,
@@ -139,7 +145,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       outstandingAmount,
       nearingMaturityCount: nearingMaturity.length,
     };
-  }, [schemes, members, filteredTransactions, selectedChitFilter]);
+  }, [schemes, members, memberships, filteredTransactions, selectedChitFilter]);
 
   const memberMap = useMemo(() => {
     return new Map(members.map((m) => [m.id, m]));

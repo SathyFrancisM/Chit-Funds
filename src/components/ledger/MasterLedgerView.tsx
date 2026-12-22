@@ -33,6 +33,7 @@ import {
   formatCurrency,
   formatPaymentMethod,
 } from '../../utils/financial';
+import { getAuthorizedChitContacts } from '../../utils/contactLedger';
 import { useLanguage } from '../../context/LanguageContext';
 import { formatDisplayDate } from '../../utils/date';
 import { downloadReportPdf } from '../../utils/reportPdf';
@@ -118,11 +119,19 @@ export const MasterLedgerView: React.FC<MasterLedgerViewProps> = ({
     [transactions, bounds]
   );
 
+  // Contacts scoped to the user's authorized chits (same dataset as the dashboard count)
+  const authorizedContacts = useMemo(
+    () => getAuthorizedChitContacts(members, memberships, schemes),
+    [members, memberships, schemes]
+  );
+
   // Aggregate Contact Ledgers
   const contactLedgers = useMemo(() => {
-    return members.map((member) => {
-      // Find all memberships for this member
-      const memberMemberships = memberships.filter((m) => m.member_id === member.id);
+    return authorizedContacts.map((member) => {
+      // Find all memberships for this member within authorized chits
+      const memberMemberships = memberships.filter(
+        (m) => m.member_id === member.id && schemesMap.has(m.chit_id)
+      );
       
       // Breakdown by chit
       const chitBreakdowns = memberMemberships.map((membership) => {
@@ -189,7 +198,7 @@ export const MasterLedgerView: React.FC<MasterLedgerViewProps> = ({
         chitsCount: memberMemberships.length,
       };
     });
-  }, [members, memberships, schemesMap, validCollections, selectedMonthDate, periodEndDate]);
+  }, [authorizedContacts, memberships, schemesMap, validCollections, selectedMonthDate, periodEndDate]);
 
   const selectedSummaryTransactions = useMemo(
     () => selectedPeriodTransactions.filter((transaction) =>
@@ -736,12 +745,6 @@ export const MasterLedgerView: React.FC<MasterLedgerViewProps> = ({
         </div>
       </div>
 
-      {selectedSummary === null && (
-        <div className="rounded-xl border border-dashed border-neutral-300 bg-white p-8 text-center text-sm text-neutral-600">
-          Select one of the five summary columns above to display its subscribers and payment details.
-        </div>
-      )}
-
       {selectedSummary !== null && viewMode === 'contacts' && (
         <div className="overflow-x-auto rounded-xl border border-neutral-200 bg-white">
           <div className="border-b border-neutral-200 p-4">
@@ -793,7 +796,7 @@ export const MasterLedgerView: React.FC<MasterLedgerViewProps> = ({
       )}
 
       {/* 4. VIEW MODE A: Contact-Centric Ledger List */}
-      {selectedSummary !== null && viewMode === 'contacts' && (
+      {viewMode === 'contacts' && (
         <div className="space-y-4">
           {filteredContacts.length === 0 ? (
             <div className="bg-white border border-neutral-200 rounded-xl p-12 text-center">
