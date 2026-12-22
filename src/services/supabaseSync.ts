@@ -72,6 +72,27 @@ function isUniqueConflict(error: { code?: string | null; message?: string | null
   );
 }
 
+function logSyncFailure(
+  context: {
+    operation: 'pull' | 'push';
+    table: string;
+    userId?: string;
+    companyId?: string;
+    localId?: string;
+    cloudId?: string | null;
+  },
+  error: unknown
+): void {
+  if (!import.meta.env.DEV) return;
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : 'Unknown Supabase error';
+  console.error('[sync]', { ...context, error: message });
+}
+
 function describeSyncError(error: unknown, fallback: string): string {
   const message = error instanceof Error ? error.message : fallback;
   if (
@@ -138,6 +159,16 @@ export async function pushCompanyProfileToSupabase(companyId: string): Promise<v
     .eq('id', companyId);
 
   if (updateError) {
+    logSyncFailure(
+      {
+        operation: 'push',
+        table: 'company_profiles',
+        companyId,
+        localId: localCompany.id,
+        cloudId: companyId,
+      },
+      updateError
+    );
     storageService.markEntityFailed('company_profile', localCompany.id, updateError.message);
   } else {
     storageService.markEntitySynced('company_profile', localCompany.id, companyId);
@@ -157,6 +188,7 @@ export async function syncCompanyFromSupabase(): Promise<CompanyProfile> {
     .maybeSingle();
 
   if (companyError) {
+    logSyncFailure({ operation: 'pull', table: 'company_profiles', companyId, cloudId: companyId }, companyError);
     throw new Error(`Could not load company profile: ${companyError.message}`);
   }
   if (!company) {
@@ -309,6 +341,16 @@ export async function pushMembersToSupabase(companyId: string): Promise<void> {
       storageService.markEntitySynced('company_member', member.id, inserted.id);
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Failed to sync member';
+      logSyncFailure(
+        {
+          operation: 'push',
+          table: 'company_members',
+          companyId,
+          localId: member.id,
+          cloudId: mapping?.cloud_id || null,
+        },
+        error
+      );
       storageService.markEntityFailed('company_member', member.id, msg);
     }
   }
@@ -322,6 +364,7 @@ export async function pullMembersAndMerge(companyId: string): Promise<void> {
     .order('created_at', { ascending: false });
 
   if (error) {
+    logSyncFailure({ operation: 'pull', table: 'company_members', companyId }, error);
     throw new Error(`Could not pull members: ${error.message}`);
   }
 
@@ -452,7 +495,9 @@ export async function pushSchemesToSupabase(
       };
       const insertPayload = {
         ...updatePayload,
-        owner_user_id: userId,
+        // Do not send owner_user_id: the deployed chit_schemes schema does not
+        // have this column. When the ownership migration is applied, PostgreSQL
+        // fills it from DEFAULT auth.uid(), which still satisfies RLS.
         created_at: scheme.created_at || new Date().toISOString(),
       };
 
@@ -559,6 +604,17 @@ export async function pushSchemesToSupabase(
         await syncInstallmentSchedulesForScheme(scheme, cloudSchemeId);
       }
     } catch (error) {
+      logSyncFailure(
+        {
+          operation: 'push',
+          table: 'chit_schemes',
+          userId,
+          companyId,
+          localId: scheme.id,
+          cloudId: mapping?.cloud_id || null,
+        },
+        error
+      );
       storageService.markEntityFailed(
         'chit_scheme',
         scheme.id,
@@ -596,7 +652,15 @@ async function syncInstallmentSchedulesForScheme(
     .upsert(rows, { onConflict: 'chit_id,installment_no' });
 
   if (error) {
-    console.warn(`Could not sync installment schedules for ${scheme.scheme_code}:`, error.message);
+    logSyncFailure(
+      {
+        operation: 'push',
+        table: 'installment_schedules',
+        localId: scheme.id,
+        cloudId: cloudSchemeId,
+      },
+      error
+    );
   }
 }
 
@@ -844,6 +908,7 @@ export async function pullSchemesAndMerge(
     .order('created_at', { ascending: false });
 
   if (error) {
+    logSyncFailure({ operation: 'pull', table: 'chit_schemes', userId, companyId }, error);
     throw new Error(`Could not pull chit schemes: ${error.message}`);
   }
 
@@ -1045,6 +1110,15 @@ export async function pushMembershipsToSupabase(): Promise<void> {
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Failed to sync membership';
+      logSyncFailure(
+        {
+          operation: 'push',
+          table: 'chit_memberships',
+          localId: membership.id,
+          cloudId: mapping?.cloud_id || null,
+        },
+        error
+      );
       storageService.markEntityFailed('chit_membership', membership.id, msg);
     }
   }
@@ -1058,6 +1132,7 @@ export async function pullMembershipsAndMerge(companyId: string): Promise<void> 
     .order('created_at', { ascending: true });
 
   if (error) {
+    logSyncFailure({ operation: 'pull', table: 'chit_memberships', companyId }, error);
     throw new Error(`Could not pull memberships: ${error.message}`);
   }
 
@@ -1334,6 +1409,16 @@ export async function pushTransactionsToSupabase(companyId: string): Promise<voi
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Failed to sync financial transaction';
+      logSyncFailure(
+        {
+          operation: 'push',
+          table: 'financial_transactions',
+          companyId,
+          localId: tx.id,
+          cloudId: mapping?.cloud_id || null,
+        },
+        error
+      );
       storageService.markEntityFailed('financial_transaction', tx.id, msg);
     }
   }
@@ -1382,6 +1467,7 @@ export async function pullTransactionsAndMerge(companyId: string): Promise<void>
     .order('created_at', { ascending: false });
 
   if (error) {
+    logSyncFailure({ operation: 'pull', table: 'financial_transactions', companyId }, error);
     throw new Error(`Could not pull financial transactions: ${error.message}`);
   }
 
@@ -1530,6 +1616,17 @@ export async function syncAuditLogs(
         storageService.markEntitySynced('audit_log', log.id, inserted.id);
       } catch (error) {
         const msg = error instanceof Error ? error.message : 'Failed to sync audit log';
+        logSyncFailure(
+          {
+            operation: 'push',
+            table: 'audit_logs',
+            userId,
+            companyId,
+            localId: log.id,
+            cloudId: mapping?.cloud_id || null,
+          },
+          error
+        );
         storageService.markEntityFailed('audit_log', log.id, msg);
       }
     }
@@ -1546,7 +1643,7 @@ export async function syncAuditLogs(
     .limit(200);
 
   if (pullError) {
-    console.warn('Could not pull audit logs:', pullError.message);
+    logSyncFailure({ operation: 'pull', table: 'audit_logs', userId, companyId }, pullError);
     return;
   }
 
@@ -1629,7 +1726,8 @@ export async function syncNotifications(
             .from('notifications')
             .insert({
               company_id: companyId,
-              user_id: userId,
+              // Omit user_id for compatibility with the deployed schema; the
+              // ownership migration's DEFAULT auth.uid() fills it when present.
               title: notif.title,
               message: notif.message,
               category: notif.type || 'info',
@@ -1648,6 +1746,17 @@ export async function syncNotifications(
           storageService.markEntitySynced('notification', notif.id, inserted.id);
         }
       } catch (error) {
+        logSyncFailure(
+          {
+            operation: 'push',
+            table: 'notifications',
+            userId,
+            companyId,
+            localId: notif.id,
+            cloudId: mapping?.cloud_id || null,
+          },
+          error
+        );
         storageService.markEntityFailed(
           'notification',
           notif.id,
@@ -1667,7 +1776,7 @@ export async function syncNotifications(
     .limit(100);
 
   if (pullError) {
-    console.warn('Could not pull notifications:', pullError.message);
+    logSyncFailure({ operation: 'pull', table: 'notifications', userId, companyId }, pullError);
     return;
   }
 

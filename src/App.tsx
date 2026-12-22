@@ -400,10 +400,12 @@ export function App() {
     try {
       await storageService.prepareUserSession(context.user);
       storageService.syncCompanyProfileFromCloud(context.company);
+      // Pull cloud data before showing the dashboard so a fresh device does not
+      // render an empty SQLite cache while sync is still in flight.
+      await syncManager.sync();
       reloadData();
       setAuthError('');
       setAuthStatus('authenticated');
-      void syncManager.sync();
     } catch (error) {
       setAuthError(
         error instanceof Error

@@ -199,6 +199,12 @@ class SyncManager {
           this.onDataChangedCallback?.();
         }
         const message = error instanceof Error ? error.message : 'Cloud synchronization failed.';
+        if (import.meta.env.DEV) {
+          console.error('[syncManager] Cloud synchronization failed', {
+            operation,
+            error: message,
+          });
+        }
         this.state = typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'error';
         this.lastError = message;
         this.notifyStatusChanged();
