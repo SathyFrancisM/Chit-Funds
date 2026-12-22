@@ -69,7 +69,7 @@ export interface TemplateRenderData {
   language?: 'en' | 'ta';
 }
 
-export const TAMIL_MESSAGE_FOOTER = 'எங்களுடன் இணைந்து இருப்பதற்கு மிக்க மகிழ்ச்சி நன்றி';
+export const TAMIL_MESSAGE_FOOTER = 'Thank you connecting with us!';
 
 export function appendTamilMessageFooter(message: string): string {
   const trimmedMessage = message.trimEnd();
